@@ -187,6 +187,8 @@
             <include>**/**/DocumentServerTokensTest.java</include>
             <include>**/**/DocumentServerRequestsTest.java</include>
             <include>**/**/ConfigTokenTest.java</include>
+            <include>**/**/OnlyofficeMcpToolSpaceScopeTest.java</include>
+            <include>**/**/OnlyofficeToolDefinitionSpaceScopeTest.java</include>
           </includes>
         </configuration>
       </plugin>
