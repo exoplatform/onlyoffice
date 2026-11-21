@@ -202,6 +202,10 @@ public class Config implements Externalizable {
     }
 
     public Builder explorerUri(String url) {
+      if (url == null) {
+        this.explorerUri = null;
+        return this;
+      }
       try {
         this.explorerUri(new URI(url));
       } catch (URISyntaxException e) {
@@ -1490,7 +1494,7 @@ public class Config implements Externalizable {
    * @return the explorerUrl
    */
   public String getExplorerUrl() {
-    return explorerUri.toString();
+    return explorerUri == null ? null : explorerUri.toString();
   }
 
   /**
@@ -1645,6 +1649,32 @@ public class Config implements Externalizable {
    */
   public void setBackTo(String backTo) {
     this.backTo = backTo;
+  }
+
+  /**
+   * Create a copy of this configuration for a visitor without an account,
+   * without its path field and its explorer page link.
+   *
+   * @return {@link Config} an instance of config similar to this but without
+   *         its path field and its explorer page link
+   */
+  public Config forVisitor() {
+    Config config = new Config(documentserverUrl,
+                               platformRestUrl,
+                               editorUrl,
+                               null,
+                               documentType,
+                               workspace,
+                               null,
+                               downloadUrl,
+                               editorPage,
+                               isActivity,
+                               docId,
+                               document,
+                               editorConfig);
+    config.token = token;
+    config.backTo = backTo;
+    return config;
   }
 
   /**

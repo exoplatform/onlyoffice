@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.security.RolesAllowed;
+import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
 import javax.ws.rs.GET;
@@ -55,6 +56,7 @@ import org.exoplatform.onlyoffice.BadParameterException;
 import org.exoplatform.onlyoffice.ChangeState;
 import org.exoplatform.onlyoffice.Config;
 import org.exoplatform.onlyoffice.DocumentContent;
+import org.exoplatform.onlyoffice.DocumentNotFoundException;
 import org.exoplatform.onlyoffice.DocumentStatus;
 import org.exoplatform.onlyoffice.OnlyofficeEditorException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
@@ -390,10 +392,13 @@ public class EditorService implements ResourceContainer {
                                            request.getRemoteUser(),
                                            workspace,
                                            fileId);
-      return Response.ok().entity(config).build();
+      return Response.ok().entity(request.getRemoteUser() == null ? config.forVisitor() : config).build();
+    } catch (DocumentNotFoundException | AccessDeniedException e) {
+      LOG.debug("Viewer config not given for fileId: {}, workspace: {}", fileId, workspace, e);
+      return Response.status(Status.NOT_FOUND).entity("{\"error\":\"Document not found\"}").build();
     } catch (OnlyofficeEditorException | RepositoryException e) {
-      LOG.error("Cannot create viewer config for fileId: " + fileId + ", workspace: " + workspace, e);
-      return Response.status(HTTPStatus.INTERNAL_ERROR).entity("{\"error\":\"" + e.getMessage() + "\"}").build();
+      LOG.error("Cannot create viewer config for fileId: {}, workspace: {}", fileId, workspace, e);
+      return Response.status(HTTPStatus.INTERNAL_ERROR).entity("{\"error\":\"Cannot create viewer config\"}").build();
     }
   }
 

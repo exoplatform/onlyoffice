@@ -135,10 +135,29 @@ class EditorPortletTest {
     Config config = config();
     when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), isNull(), isNull(), eq(DOC_ID))).thenReturn(config);
 
+    Config visitorConfig = mock(Config.class);
+    when(visitorConfig.toJSON()).thenReturn("{\"visitor\":true}");
+    when(config.forVisitor()).thenReturn(visitorConfig);
+
     portlet.view(request, response);
 
     verify(onlyoffice, never()).createEditor(anyString(), anyString(), anyInt(), any(), any(), anyString(), any());
-    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer"))));
+    // the page carries the visitor's configuration, without the document location
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer({\"visitor\":true})"))));
+  }
+
+  @Test
+  void testUserGetsTheViewerConfigurationAsCreated() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
+    Config config = config();
+    when(config.toJSON()).thenReturn("{\"user\":true}");
+    when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), eq("john"), isNull(), eq(DOC_ID))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    verify(config, never()).forVisitor();
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer({\"user\":true})"))));
   }
 
   @Test
@@ -163,7 +182,7 @@ class EditorPortletTest {
   private Config config() throws Exception {
     Config config = mock(Config.class, RETURNS_DEEP_STUBS);
     when(config.getEditorConfig().getLang()).thenReturn("en");
-    when(config.toJSON()).thenReturn("{}");
+    lenient().when(config.toJSON()).thenReturn("{}");
     return config;
   }
 }
