@@ -18,6 +18,8 @@
  */
 package org.exoplatform.onlyoffice.webui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -85,6 +87,33 @@ class OnlyofficeFileViewerTest {
     when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
 
     assertSame(visitorConfig, new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration"));
+  }
+
+  @Test
+  void aVisitorWithoutAccountGetsNoDownloadLink() throws Exception {
+    when(request.getRemoteUser()).thenReturn(null);
+    Config config = realConfig();
+    when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    assertNull(new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration").getDownloadUrl());
+  }
+
+  @Test
+  void aUserKeepsTheDownloadLink() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = realConfig();
+    when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    assertEquals("http://localhost:8080/download",
+                 new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration").getDownloadUrl());
+  }
+
+  private Config realConfig() {
+    return Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", "file-id")
+                 .key("document-key")
+                 .downloadUrl("http://localhost:8080/download")
+                 .generateUrls("http://localhost:8080/rest")
+                 .build();
   }
 
   @Test

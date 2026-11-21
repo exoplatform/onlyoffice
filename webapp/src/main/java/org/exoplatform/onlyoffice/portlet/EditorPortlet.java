@@ -123,7 +123,7 @@ public class EditorPortlet extends GenericPortlet {
       try {
         requireJS().require("SHARED/bts_tooltip");
         if (OnlyofficeEditorService.VIEW_MODE.equals(mode)) {
-          // a visitor without an account gets the configuration without its path field and explorer page link
+          // a visitor without an account gets the configuration without its path field, explorer page link and download link
           Config pageConfig = request.getRemoteUser() == null ? config.forVisitor() : config;
           callModule("eXo.env.portal.addOnLoadCallback(() => onlyoffice.initViewer(" + pageConfig.toJSON() + "));");
         } else {

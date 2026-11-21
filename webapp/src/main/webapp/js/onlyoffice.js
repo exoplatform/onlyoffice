@@ -512,9 +512,11 @@
         var fullscreenUrl = eXo.env.portal.userName !== '' ? config.editorUrl : config.editorUrl.replace(eXo.env.portal.metaPortalName, eXo.env.portal.portalName);
         config.editorConfig.embedded = {
           fullscreenUrl: fullscreenUrl,
-          saveUrl: config.downloadUrl,
           toolbarDocked: "top"
         };
+        if (config.downloadUrl) {
+          config.editorConfig.embedded.saveUrl = config.downloadUrl;
+        }
 
         var retries = 15;
         var timeout = 200;
@@ -611,7 +613,9 @@
      */
     this.initEmbeddedViewer = function(config) {
       if (config) {
-        config.downloadUrl = config.downloadUrl.replaceAll("%", "%25");
+        if (config.downloadUrl) {
+          config.downloadUrl = config.downloadUrl.replaceAll("%", "%25");
+        }
         log("Initialize viewer for document: " + config.docId);
         log("i18n: " + JSON.stringify(messages));
         createViewer(config).done(function(localConfig) {
@@ -1031,9 +1035,11 @@
         var fullscreenUrl = eXo.env.portal.userName !== '' ? config.editorUrl : config.editorUrl.replace(eXo.env.portal.metaPortalName, eXo.env.portal.portalName);
         config.editorConfig.embedded = {
           fullscreenUrl: fullscreenUrl,
-          saveUrl: config.downloadUrl,
           toolbarDocked: "top"
         };
+        if (config.downloadUrl) {
+          config.editorConfig.embedded.saveUrl = config.downloadUrl;
+        }
         new DocsAPI.DocEditor("onlyoffice", config)
       }).catch(function(xhr, status, error) {
         log("Cannot get viewer config: " + error);

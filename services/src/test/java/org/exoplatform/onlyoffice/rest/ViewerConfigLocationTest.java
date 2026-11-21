@@ -142,7 +142,7 @@ class ViewerConfigLocationTest {
     assertNotNull(config.getToken());
     assertEquals(config.getToken(), visitorConfig.getToken());
     assertEquals(config.getBackTo(), visitorConfig.getBackTo());
-    assertEquals(config.getDownloadUrl(), visitorConfig.getDownloadUrl());
+    assertNull(visitorConfig.getDownloadUrl());
     assertEquals(config.getEditorUrl(), visitorConfig.getEditorUrl());
     assertSame(config.getEditorConfig(), visitorConfig.getEditorConfig());
     assertEquals(config.getDocumentserverJsUrl(), visitorConfig.getDocumentserverJsUrl());
@@ -159,6 +159,34 @@ class ViewerConfigLocationTest {
   }
 
   @Test
+  void aVisitorWithoutAccountGetsNoDownloadLink() throws Exception {
+    when(request.getRemoteUser()).thenReturn(null);
+    Config config = configWithDownloadLink();
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    Response response = service.viewerConfig(request, "collaboration", "file-id");
+
+    Config visitorConfig = (Config) response.getEntity();
+    assertNull(visitorConfig.getDownloadUrl());
+    assertFalse(visitorConfig.toJSON().contains("jcr/repository"), visitorConfig.toJSON());
+    // the document server reads the content through the document url, which the copy keeps
+    assertEquals(config.getDocument().getUrl(), visitorConfig.getDocument().getUrl());
+    assertNotNull(visitorConfig.getDocument().getUrl());
+    assertNotNull(config.getDownloadUrl());
+  }
+
+  @Test
+  void aUserKeepsTheDownloadLink() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = configWithDownloadLink();
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    Response response = service.viewerConfig(request, "collaboration", "file-id");
+
+    assertEquals("http://localhost:8080/portal/rest/jcr/repository/collaboration/Users/j/john/report.docx", ((Config) response.getEntity()).getDownloadUrl());
+  }
+
+  @Test
   void aUserGetsTheConfigurationAsCreated() throws Exception {
     when(request.getRemoteUser()).thenReturn("john");
     Config config = config();
@@ -168,6 +196,17 @@ class ViewerConfigLocationTest {
 
     assertEquals(200, response.getStatus());
     assertSame(config, response.getEntity());
+  }
+
+  private Config configWithDownloadLink() {
+    return Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
+                 .key("document-key")
+                 .title("report.docx")
+                 .fileType("docx")
+                 .mode(OnlyofficeEditorService.VIEW_MODE)
+                 .downloadUrl("http://localhost:8080/portal/rest/jcr/repository/collaboration/Users/j/john/report.docx")
+                 .generateUrls("http://localhost:8080/rest")
+                 .build();
   }
 
   private Config config() {

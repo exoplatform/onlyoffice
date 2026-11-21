@@ -47,7 +47,7 @@ public class OnlyofficeFileViewer extends UIForm {
                                                  workspace,
                                                  fileId);
 
-      // a visitor without an account gets the configuration without its path field and explorer page link
+      // a visitor without an account gets the configuration without its path field, explorer page link and download link
       return request.getRemoteUser() == null ? config.forVisitor() : config;
     } catch (RepositoryException | OnlyofficeEditorException e) {
       LOG.error("Cannot create viewer config for fileId: " + fileId + ", workspace: " + workspace, e);
