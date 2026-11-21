@@ -1652,11 +1652,12 @@ public class Config implements Externalizable {
   }
 
   /**
-   * Create a copy of this configuration for a visitor without an account,
+   * Create a copy of a viewer configuration for a visitor without an account,
    * without its path field, its explorer page link and its download link.
    *
-   * @return {@link Config} an instance of config similar to this but without
-   *         its path field, its explorer page link and its download link
+   * @return {@link Config} an instance of config similar to this viewer
+   *         configuration but without its path field, its explorer page link
+   *         and its download link
    */
   public Config forVisitor() {
     Config config = new Config(documentserverUrl,

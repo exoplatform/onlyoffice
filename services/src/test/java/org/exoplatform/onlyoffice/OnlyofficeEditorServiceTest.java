@@ -3238,6 +3238,7 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     // Given
     Node node = createDocument("Anonymous Document.docx", "nt:file", "testContent", false);
     assertTrue(node.getPath().startsWith("/Users"));
+    String parentPath = node.getParent().getPath();
     startAnonymousSession();
 
     // When
@@ -3247,6 +3248,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     assertNotNull(config);
     assertEquals(OnlyofficeEditorService.VIEW_MODE, config.getEditorConfig().getMode());
     assertFalse(config.getEditorConfig().isCanAccessDocumentLocation());
+    // the visitor copy, as the viewer answers it, names no parent folder of the document
+    assertFalse(config.forVisitor().toJSON().contains(parentPath));
     node.remove();
   }
 

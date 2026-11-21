@@ -71,8 +71,8 @@ class ViewerConfigLocationTest {
   @Test
   void aDocumentTheCallerCannotReadIsNotFoundWithoutItsLocation() throws Exception {
     when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString()))
-                                                                                             .thenThrow(new AccessDeniedException("Access denied "
-                                                                                                 + PATH + " for __anonim"));
+                                                                                             .thenThrow(new AccessDeniedException("marker "
+                                                                                                 + PATH));
 
     Response response = service.viewerConfig(request, "collaboration", "file-id");
 
