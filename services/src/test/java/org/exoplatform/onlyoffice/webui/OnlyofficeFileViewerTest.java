@@ -108,6 +108,32 @@ class OnlyofficeFileViewerTest {
                  new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration").getDownloadUrl());
   }
 
+  @Test
+  void aUserWhoCannotBrowseTheFolderGetsNoDocumentLocation() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = realConfig();
+    when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    Config viewerConfig = new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration");
+
+    assertNull(viewerConfig.getPath());
+    assertNull(viewerConfig.getExplorerUrl());
+    assertEquals("http://localhost:8080/download", viewerConfig.getDownloadUrl());
+  }
+
+  @Test
+  void aUserWhoCanBrowseTheFolderKeepsTheDocumentLocation() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", "file-id")
+                          .key("document-key")
+                          .canAccessDocumentLocation(true)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    assertSame(config, new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration"));
+  }
+
   private Config realConfig() {
     return Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", "file-id")
                  .key("document-key")

@@ -187,6 +187,37 @@ class ViewerConfigLocationTest {
   }
 
   @Test
+  void aUserWhoCannotBrowseTheFolderGetsNoDocumentLocation() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = configWithoutBrowsableFolder();
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    Response response = service.viewerConfig(request, "collaboration", "file-id");
+
+    assertEquals(200, response.getStatus());
+    Config readerConfig = (Config) response.getEntity();
+    assertNull(readerConfig.getPath());
+    assertNull(readerConfig.getExplorerUrl());
+    String json = readerConfig.toJSON();
+    assertFalse(json.contains("Folder"), json);
+    assertEquals("file-id", readerConfig.getDocId());
+    assertEquals("http://localhost:8080/download", readerConfig.getDownloadUrl());
+    assertEquals(PATH, config.getPath());
+  }
+
+  @Test
+  void aUserWhoCanBrowseTheFolderKeepsTheDocumentLocation() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    Config config = config();
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
+
+    Config readerConfig = (Config) service.viewerConfig(request, "collaboration", "file-id").getEntity();
+
+    assertEquals(PATH, readerConfig.getPath());
+    assertNotNull(readerConfig.getExplorerUrl());
+  }
+
+  @Test
   void aUserGetsTheConfigurationAsCreated() throws Exception {
     when(request.getRemoteUser()).thenReturn("john");
     Config config = config();
@@ -216,6 +247,20 @@ class ViewerConfigLocationTest {
                  .fileType("docx")
                  .mode(OnlyofficeEditorService.VIEW_MODE)
                  .explorerUri(EXPLORER_URL)
+                 .canAccessDocumentLocation(true)
+                 .generateUrls("http://localhost:8080/rest")
+                 .build();
+  }
+
+  private Config configWithoutBrowsableFolder() {
+    return Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
+                 .key("document-key")
+                 .title("report.docx")
+                 .fileType("docx")
+                 .mode(OnlyofficeEditorService.VIEW_MODE)
+                 .explorerUri(EXPLORER_URL)
+                 .downloadUrl("http://localhost:8080/download")
+                 .canAccessDocumentLocation(false)
                  .generateUrls("http://localhost:8080/rest")
                  .build();
   }

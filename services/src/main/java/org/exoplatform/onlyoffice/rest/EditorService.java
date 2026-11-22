@@ -392,7 +392,7 @@ public class EditorService implements ResourceContainer {
                                            request.getRemoteUser(),
                                            workspace,
                                            fileId);
-      return Response.ok().entity(request.getRemoteUser() == null ? config.forVisitor() : config).build();
+      return Response.ok().entity(Config.forViewer(config, request.getRemoteUser())).build();
     } catch (DocumentNotFoundException | AccessDeniedException e) {
       LOG.debug("Viewer config not given for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(Status.NOT_FOUND).entity("{\"error\":\"Document not found\"}").build();

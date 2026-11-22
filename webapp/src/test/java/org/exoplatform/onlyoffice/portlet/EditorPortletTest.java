@@ -164,6 +164,23 @@ class EditorPortletTest {
   }
 
   @Test
+  void testUserWhoCannotBrowseTheFolderGetsNoDocumentLocationInThePage() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/Folder/report.docx", DOC_ID)
+                          .key("document-key")
+                          .canAccessDocumentLocation(false)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), eq("john"), isNull(), eq(DOC_ID))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer(")
+        && !code.contains("Folder"))));
+  }
+
+  @Test
   void testUserGetsTheViewerConfigurationAsCreated() throws Exception {
     when(request.getRemoteUser()).thenReturn("john");
     when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);

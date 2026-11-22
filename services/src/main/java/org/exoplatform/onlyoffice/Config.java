@@ -1660,14 +1660,58 @@ public class Config implements Externalizable {
    *         and its download link
    */
   public Config forVisitor() {
+    return copyWithout(null, null);
+  }
+
+  /**
+   * Create a copy of a viewer configuration for a signed-in user who cannot
+   * browse the folder of the document, without its path field and its
+   * explorer page link. Its download link is kept.
+   *
+   * @return {@link Config} an instance of config similar to this viewer
+   *         configuration but without its path field and its explorer page
+   *         link
+   */
+  public Config forReaderWithoutLocation() {
+    return copyWithout(downloadUrl, null);
+  }
+
+  /**
+   * Tells whether the folder of the document cannot be browsed by the user
+   * this configuration was created for.
+   *
+   * @return true when the folder cannot be browsed
+   */
+  public boolean restrictsDocumentLocation() {
+    return editorConfig == null || !editorConfig.isCanAccessDocumentLocation();
+  }
+
+  /**
+   * Gives the configuration a viewer of a document may receive: without its
+   * path field, explorer page link and download link for a visitor without an
+   * account, without its path field and explorer page link for a user who
+   * cannot browse the folder of the document, as created otherwise.
+   *
+   * @param config the viewer configuration as created
+   * @param remoteUser the user name, null for a visitor without an account
+   * @return {@link Config} the configuration to give to the viewer
+   */
+  public static Config forViewer(Config config, String remoteUser) {
+    if (remoteUser == null) {
+      return config.forVisitor();
+    }
+    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+  }
+
+  private Config copyWithout(String keptDownloadUrl, URI keptExplorerUri) {
     Config config = new Config(documentserverUrl,
                                platformRestUrl,
                                editorUrl,
-                               null,
+                               keptExplorerUri,
                                documentType,
                                workspace,
                                null,
-                               null,
+                               keptDownloadUrl,
                                editorPage,
                                isActivity,
                                docId,
