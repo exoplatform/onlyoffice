@@ -101,7 +101,12 @@ class OnlyofficeFileViewerTest {
   @Test
   void aUserKeepsTheDownloadLink() throws Exception {
     when(request.getRemoteUser()).thenReturn("john");
-    Config config = realConfig();
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", "file-id")
+                          .key("document-key")
+                          .downloadUrl("http://localhost:8080/download")
+                          .canAccessDocumentLocation(true)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
     when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
 
     assertEquals("http://localhost:8080/download",
@@ -118,7 +123,7 @@ class OnlyofficeFileViewerTest {
 
     assertNull(viewerConfig.getPath());
     assertNull(viewerConfig.getExplorerUrl());
-    assertEquals("http://localhost:8080/download", viewerConfig.getDownloadUrl());
+    assertEquals("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/file-id", viewerConfig.getDownloadUrl());
   }
 
   @Test

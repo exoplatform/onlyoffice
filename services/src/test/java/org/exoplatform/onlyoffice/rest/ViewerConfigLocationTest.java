@@ -201,7 +201,8 @@ class ViewerConfigLocationTest {
     String json = readerConfig.toJSON();
     assertFalse(json.contains("Folder"), json);
     assertEquals("file-id", readerConfig.getDocId());
-    assertEquals("http://localhost:8080/download", readerConfig.getDownloadUrl());
+    assertEquals("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/file-id", readerConfig.getDownloadUrl());
+    assertFalse(readerConfig.toJSON().contains("Users"), readerConfig.toJSON());
     assertEquals(PATH, config.getPath());
   }
 
@@ -236,6 +237,7 @@ class ViewerConfigLocationTest {
                  .fileType("docx")
                  .mode(OnlyofficeEditorService.VIEW_MODE)
                  .downloadUrl("http://localhost:8080/portal/rest/jcr/repository/collaboration/Users/j/john/report.docx")
+                 .canAccessDocumentLocation(true)
                  .generateUrls("http://localhost:8080/rest")
                  .build();
   }

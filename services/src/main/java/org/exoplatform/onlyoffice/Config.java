@@ -1666,14 +1666,21 @@ public class Config implements Externalizable {
   /**
    * Create a copy of a viewer configuration for a signed-in user who cannot
    * browse the folder of the document, without its path field and its
-   * explorer page link. Its download link is kept.
+   * explorer page link. Its download link is the one that names the document
+   * by its id.
    *
    * @return {@link Config} an instance of config similar to this viewer
    *         configuration but without its path field and its explorer page
    *         link
    */
   public Config forReaderWithoutLocation() {
-    return copyWithout(downloadUrl, null);
+    String idDownloadUrl = downloadUrl == null || platformRestUrl == null ? null
+                                                                          : new StringBuilder(platformRestUrl).append("/onlyoffice/editor/download/")
+                                                                                                              .append(workspace)
+                                                                                                              .append('/')
+                                                                                                              .append(docId)
+                                                                                                              .toString();
+    return copyWithout(idDownloadUrl, null);
   }
 
   /**

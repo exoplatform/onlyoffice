@@ -3373,6 +3373,74 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     }
   }
 
+  /**
+   * A user who can read a document downloads its content by the id of the
+   * document.
+   */
+  @Test
+  public void testDownloadByIdGivesContentToReader() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Download Document.docx", "nt:file", "testContent", false);
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("testContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    assertEquals("application/vnd.oasis.opendocument.text", String.valueOf(response.getMetadata().getFirst("Content-Type")));
+    javax.ws.rs.core.CacheControl cacheControl = (javax.ws.rs.core.CacheControl) response.getMetadata().getFirst("Cache-Control");
+    assertTrue(cacheControl.isNoStore() && cacheControl.isPrivate());
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Content-Disposition")).contains("Download%20Document.docx"));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A user who cannot read a document is answered as if the document did not
+   * exist, whatever the reader the request is built for.
+   */
+  @Test
+  public void testDownloadByIdIsNotFoundForUserWhoCannotRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Hidden Document.docx", "nt:file", "testContent", false);
+    node.setPermissions(Map.of("someone-else", new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(404, response.getStatus());
+    assertNull(response.getEntity());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A download request for an id that is not an identifier is refused.
+   */
+  @Test
+  public void testDownloadByIdIsRefusedForMalformedId() throws Exception {
+    // Given
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download("collaboration",
+                                                                                                                  "../Users/john");
+
+    // Then
+    assertEquals(400, response.getStatus());
+  }
+
   private NodeImpl documentIn(String folderPath, String title) throws Exception {
     NodeImpl node = createDocument(title, "nt:file", "testContent", false);
     Node folder = session.getRootNode();

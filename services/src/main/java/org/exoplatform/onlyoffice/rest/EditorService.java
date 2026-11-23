@@ -19,8 +19,13 @@
 package org.exoplatform.onlyoffice.rest;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.security.RolesAllowed;
 import javax.jcr.AccessDeniedException;
+import javax.jcr.Node;
+import javax.jcr.NoSuchWorkspaceException;
+import javax.jcr.PathNotFoundException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
 import javax.ws.rs.GET;
@@ -37,6 +45,7 @@ import javax.ws.rs.POST;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
@@ -52,6 +61,7 @@ import org.json.simple.parser.ParseException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.exoplatform.common.http.HTTPStatus;
+import org.exoplatform.ecm.utils.text.Text;
 import org.exoplatform.onlyoffice.BadParameterException;
 import org.exoplatform.onlyoffice.ChangeState;
 import org.exoplatform.onlyoffice.Config;
@@ -83,6 +93,10 @@ public class EditorService implements ResourceContainer {
 
   /** The Constant LOG. */
   protected static final Log LOG         = ExoLogger.getLogger(EditorService.class);
+
+  private static final Pattern WORKSPACE_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
+  private static final Pattern FILE_ID_PATTERN   = Pattern.compile("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
 
   /**
    * Response builder for connect and state.
@@ -400,6 +414,61 @@ public class EditorService implements ResourceContainer {
       LOG.error("Cannot create viewer config for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(HTTPStatus.INTERNAL_ERROR).entity("{\"error\":\"Cannot create viewer config\"}").build();
     }
+  }
+
+  /**
+   * Downloads the content of a document the caller can read, by its id. The
+   * document is read with the session of the caller, and is answered as not
+   * found when the caller cannot read it.
+   *
+   * @param workspace the workspace
+   * @param fileId the file id
+   * @return the response
+   */
+  @GET
+  @Path("/download/{workspace}/{fileId}")
+  @RolesAllowed("users")
+  public Response download(@PathParam("workspace") String workspace, @PathParam("fileId") String fileId) {
+    if (workspace == null || !WORKSPACE_PATTERN.matcher(workspace).matches() || fileId == null
+        || !FILE_ID_PATTERN.matcher(fileId).matches()) {
+      return Response.status(Status.BAD_REQUEST).build();
+    }
+    try {
+      Node node = editors.getDocumentById(workspace, fileId);
+      if (!node.isNodeType("nt:file")) {
+        return Response.status(Status.NOT_FOUND).build();
+      }
+      Node content = node.getNode("jcr:content");
+      InputStream data = content.getProperty("jcr:data").getStream();
+      String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
+                                                            : MediaType.APPLICATION_OCTET_STREAM;
+      String fileName = downloadFileName(node);
+      CacheControl cacheControl = new CacheControl();
+      cacheControl.setPrivate(true);
+      cacheControl.setNoStore(true);
+      return Response.ok(data, mimeType)
+                     .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"; filename*=UTF-8''" + fileName)
+                     .cacheControl(cacheControl)
+                     .build();
+    } catch (DocumentNotFoundException | AccessDeniedException | PathNotFoundException | NoSuchWorkspaceException e) {
+      LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
+      return Response.status(Status.NOT_FOUND).build();
+    } catch (RepositoryException e) {
+      LOG.error("Cannot download the document for fileId: {}, workspace: {}", fileId, workspace, e);
+      return Response.status(HTTPStatus.INTERNAL_ERROR).build();
+    }
+  }
+
+  private String downloadFileName(Node node) throws RepositoryException {
+    String fileName = node.hasProperty("exo:title") ? node.getProperty("exo:title").getString() : node.getName();
+    try {
+      // the name of an old uploaded file can be already encoded
+      fileName = URLDecoder.decode(fileName, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      LOG.debug("The file name is already decoded");
+    }
+    fileName = Text.unescapeIllegalJcrChars(fileName);
+    return URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   /**
