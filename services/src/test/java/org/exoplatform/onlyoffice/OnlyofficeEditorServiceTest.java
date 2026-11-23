@@ -3441,6 +3441,83 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     assertEquals(400, response.getStatus());
   }
 
+  /**
+   * A user who can read a document downloads the content of one of its
+   * versions by the id of the version, which is under the version storage.
+   */
+  @Test
+  public void testDownloadByIdGivesVersionContentToReader() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Versioned Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    String frozenId = ((NodeImpl) version.getNode("jcr:frozenNode")).getIdentifier();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  frozenId);
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("testContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Content-Disposition")).contains("Versioned%20Document.docx"));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * The owner of a document, and a member of its space, keep the location when
+   * they open one of its versions, which is under the version storage. Another
+   * user does not get it.
+   */
+  @Test
+  public void testDocumentLocationOfVersionIsTheOneOfItsDocument() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Versioned Owner Document.docx");
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    Node frozen = version.getNode("jcr:frozenNode");
+
+    // When
+    boolean ownerCanAccess = onlyofficeEditorService.canAccessDocumentLocation(frozen, USER_USERNAME);
+    boolean otherCanAccess = onlyofficeEditorService.canAccessDocumentLocation(frozen, "someone-else");
+
+    // Then
+    assertTrue(ownerCanAccess);
+    assertFalse(otherCanAccess);
+    node.remove();
+  }
+
+  /**
+   * The name a download is given encodes the quote, the line break and the
+   * asterisk of a document title, in the plain and the extended parameter.
+   */
+  @Test
+  public void testDownloadNameEncodesQuoteLineBreakAndAsterisk() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Named Document.docx", "nt:file", "testContent", false);
+    node.addMixin("exo:rss-enable");
+    node.setProperty("exo:title", "a\"b\r\nc*d.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals("attachment; filename=\"a%22b%0D%0Ac%2Ad.docx\"; filename*=UTF-8''a%22b%0D%0Ac%2Ad.docx",
+                 response.getMetadata().getFirst("Content-Disposition"));
+    startSessionAs("root");
+    node.remove();
+  }
+
   private NodeImpl documentIn(String folderPath, String title) throws Exception {
     NodeImpl node = createDocument(title, "nt:file", "testContent", false);
     Node folder = session.getRootNode();

@@ -691,12 +691,14 @@
                 currentConfig.document.title = state.title;
                 window.document.title = window.document.title.replace(oldTitle, state.title);
                 $("#editor-drawer").find(".editable-title").text(state.title).append("<i class='uiIconPencilEdit'></i>");
-                var documentOldTitle = config.explorerUrl.substr(config.explorerUrl.lastIndexOf("/"));
-                var url = config.explorerUrl.split(documentOldTitle)[0];
-                var documentNewPath = url + "/" + state.title;
-                config.explorerUrl = documentNewPath;
-                $("#see-more-btn").attr("href", config.explorerUrl);
-                $("#see-more-btn").prop("disabled", true);
+                if (config.explorerUrl) {
+                  var documentOldTitle = config.explorerUrl.substr(config.explorerUrl.lastIndexOf("/"));
+                  var url = config.explorerUrl.split(documentOldTitle)[0];
+                  var documentNewPath = url + "/" + state.title;
+                  config.explorerUrl = documentNewPath;
+                  $("#see-more-btn").attr("href", config.explorerUrl);
+                  $("#see-more-btn").prop("disabled", true);
+                }
                 setTimeout(function() {
                   $("#see-more-btn").prop("disabled", false);
                 }, 5000);
@@ -1139,10 +1141,14 @@
       } catch (error) {
         //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
       }
-      try {
-        config.path = decodeURI(config.path);
-      } catch (error) {
-        //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
+      // a user who cannot browse the folder of the document gets no path and no explorer page link
+      var hasLocation = !!config.path;
+      if (hasLocation) {
+        try {
+          config.path = decodeURI(config.path);
+        } catch (error) {
+          //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
+        }
       }
       var drive = config.editorPage.drive;
       if (drive === null) {
@@ -1156,9 +1162,12 @@
         var spaceName = drive.split('spaces/')[1];
         var spaceNameWithoutAccent = this.removeAccents(spaceName);
         var newDrivePath = spaceNameWithoutAccent.replace(/\ /g, '_').toLowerCase();
-        var pathDocument = config.path.split(newDrivePath + '/')[1];
-        pathDocument = pathDocument.substring(0, pathDocument.lastIndexOf('/'))
-        var pathFolders = pathDocument.split('/');
+        var pathFolders = [];
+        if (hasLocation) {
+          var pathDocument = config.path.split(newDrivePath + '/')[1];
+          pathDocument = pathDocument.substring(0, pathDocument.lastIndexOf('/'))
+          pathFolders = pathDocument.split('/');
+        }
         var $avatarSpaceElem = $bar.find(".spaceAvatar img");
         $avatarSpaceElem.attr("src", "/rest/v1/social/spaces/" + newDrivePath + "/avatar");
         var $tooltipSpaceElem = $bar.find(".spaceAvatar img");
@@ -1179,9 +1188,13 @@
       $("#alert-saved").append(message('AlertSave'));
       $("#alert-error").append(message('ErrorSave'));
       $("#save-btn").append(message('SaveButton'));
-      $("#see-more-btn").attr("data-original-title", message('SeeMoreButton'))
-        .attr("href", config.explorerUrl)
-        .attr("target", "_blank");
+      if (config.explorerUrl) {
+        $("#see-more-btn").attr("data-original-title", message('SeeMoreButton'))
+          .attr("href", config.explorerUrl)
+          .attr("target", "_blank");
+      } else {
+        $("#see-more-btn").hide();
+      }
       $("#load-more-btn").append(message('LoadMoreButton'));
       $("#open-drawer-btn").attr("data-original-title", message('OpenDrawerBtn'));
       $(".closebtn").attr("data-original-title", message('CloseButton'));
@@ -1193,15 +1206,17 @@
         $bar.find("a[rel=tooltip]").not(".document-title a[rel=tooltip]").tooltip();
       }
       var $pathElem = $bar.find(".document-path");
-      // folder and document names are shown as text, each folder followed by an arrow
-      var $folderElem = $("<span class='folder'></span>");
-      pathFolders.forEach(function(folder, index) {
-        if (index > 0) {
-          $folderElem.append("<i class='uiIconArrowRight'></i>");
-        }
-        $folderElem.append(document.createTextNode(folder));
-      });
-      $pathElem.append($folderElem).append(" <i class='uiIconArrowRight'></i> ");
+      if (hasLocation) {
+        // folder and document names are shown as text, each folder followed by an arrow
+        var $folderElem = $("<span class='folder'></span>");
+        pathFolders.forEach(function(folder, index) {
+          if (index > 0) {
+            $folderElem.append("<i class='uiIconArrowRight'></i>");
+          }
+          $folderElem.append(document.createTextNode(folder));
+        });
+        $pathElem.append($folderElem).append(" <i class='uiIconArrowRight'></i> ");
+      }
 
       var $titleElem = $bar.find(".document-title a");
       $titleElem.append($("<span class='editable-title'></span>").text(title + " ").append("<i class='uiIconPencilEdit'></i> "));

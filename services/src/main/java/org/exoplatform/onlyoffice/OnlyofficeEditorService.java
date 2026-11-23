@@ -313,6 +313,13 @@ public interface OnlyofficeEditorService {
   Node getDocumentById(String workspace, String uuid) throws RepositoryException, DocumentNotFoundException;
 
   /**
+   * Tells whether the download of documents is suspended by the administrator.
+   *
+   * @return true when the download is suspended
+   */
+  boolean isDownloadSuspended();
+
+  /**
    * Builds status object based on params. Obtains the config
    *
    * @param userId the userId

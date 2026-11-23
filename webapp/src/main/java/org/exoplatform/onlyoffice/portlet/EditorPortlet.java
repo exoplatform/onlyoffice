@@ -128,7 +128,8 @@ public class EditorPortlet extends GenericPortlet {
           Config pageConfig = Config.forViewer(config, request.getRemoteUser());
           callModule("eXo.env.portal.addOnLoadCallback(() => onlyoffice.initViewer(" + pageConfig.toJSON() + "));");
         } else {
-          callModule("eXo.env.portal.addOnLoadCallback(() => onlyoffice.initEditor(" + config.toJSON() + "));");
+          // a user who cannot browse the folder of the document gets no path and no explorer page link
+          callModule("eXo.env.portal.addOnLoadCallback(() => onlyoffice.initEditor(" + Config.forEditor(config).toJSON() + "));");
         }
       } catch (JsonException e) {
         LOG.error("Error converting editor configuration to JSON for node by ID: {}", config.getDocId(), e);

@@ -23,16 +23,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.net.URI;
+
 import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
+import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.Response;
+import javax.ws.rs.core.UriInfo;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,11 +45,17 @@ import org.junit.jupiter.api.Test;
 import org.exoplatform.onlyoffice.Config;
 import org.exoplatform.onlyoffice.DocumentNotFoundException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
+import org.exoplatform.services.security.ConversationState;
+import org.exoplatform.services.security.Identity;
 
 /**
  * Pins what the viewer configuration request gives away: an error answer
- * carries no storage location, and a visitor without an account gets a
- * configuration without the document location.
+ * carries no storage location, a visitor without an account gets a
+ * configuration without the document location, a signed-in user who cannot
+ * browse the folder gets one without its path and explorer page link, and
+ * the editor configuration follows the same rule. The configuration answer
+ * is not cached, and the download is refused while the administrator
+ * suspended it.
  */
 class ViewerConfigLocationTest {
 
@@ -228,6 +239,65 @@ class ViewerConfigLocationTest {
 
     assertEquals(200, response.getStatus());
     assertSame(config, response.getEntity());
+  }
+
+  @Test
+  void theViewerConfigurationIsNotCached() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config());
+
+    Response response = service.viewerConfig(request, "collaboration", "file-id");
+
+    CacheControl cacheControl = (CacheControl) response.getMetadata().getFirst("Cache-Control");
+    assertTrue(cacheControl.isNoStore() && cacheControl.isPrivate());
+  }
+
+  @Test
+  void theDownloadIsForbiddenWhileTheAdministratorSuspendedIt() {
+    when(editors.isDownloadSuspended()).thenReturn(true);
+
+    Response response = service.download("collaboration", "0123456789abcdef0123456789abcdef");
+
+    assertEquals(403, response.getStatus());
+  }
+
+  @Test
+  void anEditorConfigurationOfAUserWhoCannotBrowseTheFolderHasNoDocumentLocation() throws Exception {
+    Config config = configWithoutBrowsableFolder();
+
+    Config editorConfig = Config.forEditor(config);
+
+    assertNull(editorConfig.getPath());
+    assertNull(editorConfig.getExplorerUrl());
+    assertFalse(editorConfig.toJSON().contains("Folder"), editorConfig.toJSON());
+    assertEquals(PATH, config.getPath());
+  }
+
+  @Test
+  void anEditorConfigurationOfAUserWhoCanBrowseTheFolderIsKept() {
+    Config config = config();
+
+    assertSame(config, Config.forEditor(config));
+  }
+
+  @Test
+  void theEditorConfigurationRequestOfAUserWhoCannotBrowseTheFolderHasNoDocumentLocation() throws Exception {
+    ConversationState.setCurrent(new ConversationState(new Identity("john")));
+    try {
+      UriInfo uriInfo = mock(UriInfo.class);
+      when(uriInfo.getRequestUri()).thenReturn(URI.create("http://localhost:8080/rest/onlyoffice/editor/config/collaboration/x"));
+      Config config = configWithoutBrowsableFolder();
+      when(editors.createEditor(anyString(), anyString(), anyInt(), anyString(), anyString(), anyString(), anyString())).thenReturn(config);
+
+      Response response = service.configPost(uriInfo, request, "collaboration", "Users/j/john/Folder/report.docx");
+
+      assertEquals(200, response.getStatus());
+      Config editorConfig = (Config) response.getEntity();
+      assertNull(editorConfig.getPath());
+      assertNull(editorConfig.getExplorerUrl());
+    } finally {
+      ConversationState.setCurrent(null);
+    }
   }
 
   private Config configWithDownloadLink() {

@@ -1600,6 +1600,14 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // An anonymous visitor (public site viewer) has no drive or space to browse
       return false;
     }
+    if (node.isNodeType("nt:frozenNode")) {
+      // a version is under the version storage: the location is the one of its document
+      try {
+        node = node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString());
+      } catch (ItemNotFoundException | AccessDeniedException e) {
+        return false;
+      }
+    }
     String path = node.getPath();
     if (path.startsWith(usersPath)) {
       return userId.equals(getUserId(path));
@@ -3941,6 +3949,14 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       }
     }
     return null;
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public boolean isDownloadSuspended() {
+    return isSuspendDownloadDocument();
   }
 
   protected boolean isSuspendDownloadDocument() {

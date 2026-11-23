@@ -16,6 +16,7 @@
  */
 package org.exoplatform.onlyoffice.portlet;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -178,6 +179,30 @@ class EditorPortletTest {
 
     onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer(")
         && !code.contains("Folder"))));
+  }
+
+  @Test
+  void testUserWhoCannotBrowseTheFolderGetsNoDocumentLocationInTheEditorPage() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.EDIT_MODE);
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/Folder/report.docx", DOC_ID)
+                          .key("document-key")
+                          .canAccessDocumentLocation(false)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(onlyoffice.createEditor(eq("http"),
+                                 eq("localhost"),
+                                 eq(8080),
+                                 eq("john"),
+                                 isNull(),
+                                 eq(DOC_ID),
+                                 eq(OnlyofficeEditorService.EDIT_MODE))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initEditor(")
+        && !code.contains("Folder"))));
+    assertEquals("/Users/j/john/Folder/report.docx", config.getPath());
   }
 
   @Test

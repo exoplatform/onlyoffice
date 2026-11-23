@@ -1710,6 +1710,18 @@ public class Config implements Externalizable {
     return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
   }
 
+  /**
+   * Gives the configuration an editor of a document may receive: without its
+   * path field and explorer page link for a user who cannot browse the folder
+   * of the document, as created otherwise.
+   *
+   * @param config the editor configuration as created
+   * @return {@link Config} the configuration to give to the editor page
+   */
+  public static Config forEditor(Config config) {
+    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+  }
+
   private Config copyWithout(String keptDownloadUrl, URI keptExplorerUri) {
     Config config = new Config(documentserverUrl,
                                platformRestUrl,

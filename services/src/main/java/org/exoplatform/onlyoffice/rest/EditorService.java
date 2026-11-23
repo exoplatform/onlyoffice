@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.security.RolesAllowed;
 import javax.jcr.AccessDeniedException;
+import javax.jcr.ItemNotFoundException;
 import javax.jcr.Node;
 import javax.jcr.NoSuchWorkspaceException;
 import javax.jcr.PathNotFoundException;
@@ -406,7 +407,7 @@ public class EditorService implements ResourceContainer {
                                            request.getRemoteUser(),
                                            workspace,
                                            fileId);
-      return Response.ok().entity(Config.forViewer(config, request.getRemoteUser())).build();
+      return Response.ok().entity(Config.forViewer(config, request.getRemoteUser())).cacheControl(noStore()).build();
     } catch (DocumentNotFoundException | AccessDeniedException e) {
       LOG.debug("Viewer config not given for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(Status.NOT_FOUND).entity("{\"error\":\"Document not found\"}").build();
@@ -433,30 +434,43 @@ public class EditorService implements ResourceContainer {
         || !FILE_ID_PATTERN.matcher(fileId).matches()) {
       return Response.status(Status.BAD_REQUEST).build();
     }
+    if (editors.isDownloadSuspended()) {
+      return Response.status(Status.FORBIDDEN).build();
+    }
     try {
       Node node = editors.getDocumentById(workspace, fileId);
-      if (!node.isNodeType("nt:file")) {
+      boolean frozenFile = node.isNodeType("nt:frozenNode") && node.hasProperty("jcr:frozenPrimaryType")
+          && "nt:file".equals(node.getProperty("jcr:frozenPrimaryType").getString());
+      if (!node.isNodeType("nt:file") && !frozenFile) {
         return Response.status(Status.NOT_FOUND).build();
       }
       Node content = node.getNode("jcr:content");
       InputStream data = content.getProperty("jcr:data").getStream();
       String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
                                                             : MediaType.APPLICATION_OCTET_STREAM;
-      String fileName = downloadFileName(node);
-      CacheControl cacheControl = new CacheControl();
-      cacheControl.setPrivate(true);
-      cacheControl.setNoStore(true);
+      // a version is named as the document it belongs to
+      String fileName = downloadFileName(frozenFile ? node.getSession()
+                                                          .getNodeByUUID(node.getProperty("jcr:frozenUuid").getString())
+                                                    : node);
       return Response.ok(data, mimeType)
                      .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"; filename*=UTF-8''" + fileName)
-                     .cacheControl(cacheControl)
+                     .cacheControl(noStore())
                      .build();
-    } catch (DocumentNotFoundException | AccessDeniedException | PathNotFoundException | NoSuchWorkspaceException e) {
+    } catch (DocumentNotFoundException | AccessDeniedException | PathNotFoundException | ItemNotFoundException
+        | NoSuchWorkspaceException e) {
       LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(Status.NOT_FOUND).build();
     } catch (RepositoryException e) {
       LOG.error("Cannot download the document for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(HTTPStatus.INTERNAL_ERROR).build();
     }
+  }
+
+  private static CacheControl noStore() {
+    CacheControl cacheControl = new CacheControl();
+    cacheControl.setPrivate(true);
+    cacheControl.setNoStore(true);
+    return cacheControl;
   }
 
   private String downloadFileName(Node node) throws RepositoryException {
@@ -468,7 +482,8 @@ public class EditorService implements ResourceContainer {
       LOG.debug("The file name is already decoded");
     }
     fileName = Text.unescapeIllegalJcrChars(fileName);
-    return URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+    // the asterisk is left as is by the encoder, and is not allowed in an extended parameter value
+    return URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A");
   }
 
   /**
@@ -522,7 +537,8 @@ public class EditorService implements ResourceContainer {
             if (LOG.isDebugEnabled()) {
               LOG.debug("> Onlyoffice document config: " + workspace + ":" + path + " -> " + config.getDocument().getKey());
             }
-            resp.config(config).ok();
+            // a user who cannot browse the folder of the document gets no path and no explorer page link
+            resp.config(Config.forEditor(config)).ok();
           } else {
             LOG.warn("ConversationState not set to create editor config");
             resp.error("User not authenticated").status(Status.UNAUTHORIZED);
