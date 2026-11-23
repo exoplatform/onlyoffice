@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import javax.annotation.security.RolesAllowed;
+import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
 import javax.ws.rs.GET;
@@ -39,6 +40,7 @@ import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.Context;
+import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.Response.Status;
@@ -86,6 +88,15 @@ public class EditorService implements ResourceContainer {
   private static final Pattern WORKSPACE_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
   private static final Pattern FILE_ID_PATTERN   = Pattern.compile("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+
+  /**
+   * What a document's content is cached as: by no one, since it may be of a
+   * document only its Recycle Bin lets a user read.
+   */
+  static final String        NO_STORE    = "private, no-store";
+
+  /** The body of the answer for a document no one may view by that request. */
+  static final String        DOCUMENT_NOT_FOUND = "Document not found";
 
   /**
    * Response builder for connect and state.
@@ -322,6 +333,7 @@ public class EditorService implements ResourceContainer {
     }
 
     EditorResponse resp = new EditorResponse();
+    resp.addHeader(HttpHeaders.CACHE_CONTROL, NO_STORE);
     if (editors.canDownloadBy(clientHost) || editors.canDownloadBy(clientIp)) {
       if (key != null && key.length() > 0) {
         String token = request.getHeader("Authorization");
@@ -349,6 +361,9 @@ public class EditorService implements ResourceContainer {
               LOG.warn("Bad parameter to downloading content for {}. Error: {}", key, e.getMessage());
             }
             resp.error(e.getMessage()).status(Status.BAD_REQUEST);
+          } catch (DocumentNotFoundException | AccessDeniedException e) {
+            LOG.debug("No content to download for {}", key, e);
+            resp.error(DOCUMENT_NOT_FOUND).status(Status.NOT_FOUND);
           } catch (OnlyofficeEditorException e) {
             LOG.error("Error downloading content for " + key, e);
             resp.error("Error downloading content. " + e.getMessage()).status(Status.INTERNAL_SERVER_ERROR);
@@ -521,6 +536,9 @@ public class EditorService implements ResourceContainer {
             LOG.warn("Bad parameter for creating editor config {}:{}. Error: {}", workspace, path, e.getMessage());
           }
           resp.error(e.getMessage()).status(Status.BAD_REQUEST);
+        } catch (DocumentNotFoundException e) {
+          LOG.debug("No document to create an editor config for {}:{}", workspace, path, e);
+          resp.error(DOCUMENT_NOT_FOUND).status(Status.NOT_FOUND);
         } catch (OnlyofficeEditorException e) {
           LOG.error("Error creating editor config " + workspace + ":" + path, e);
           resp.error("Error creating editor config. " + e.getMessage()).status(Status.INTERNAL_SERVER_ERROR);

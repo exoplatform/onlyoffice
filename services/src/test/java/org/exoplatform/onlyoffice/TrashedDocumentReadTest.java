@@ -83,9 +83,10 @@ import org.exoplatform.services.security.MembershipEntry;
 
 /**
  * A document in the trash is read by the platform administrators only, until it
- * is restored (EXO-93306): by its identifier, by its path, by the key of an
- * editor session and as the document of a version, and a save keeps its own
- * answer.
+ * is restored (EXO-93306): by its identifier, by its path and as the document
+ * of a version, and a save keeps its own answer. By the key of an editor
+ * session, it is read only as its Recycle Bin lets the user view it,
+ * administrators included.
  */
 public class TrashedDocumentReadTest {
 
@@ -217,23 +218,27 @@ public class TrashedDocumentReadTest {
     when(trashService.isInTrash(node)).thenReturn(true);
     sessionOfTheUser(MEMBER);
 
-    assertAnsweredAsAMissingNode(contentFailure());
+    assertAnsweredAsAMissingNode(contentNotFound());
   }
 
   @Test
-  public void theContentOfAnEditorSessionOnADocumentThatCannotBeTestedForTheTrashIsAnsweredAsOnAMissingNode() throws Exception {
+  public void theContentOfAnEditorSessionOnADocumentThatCannotBeTestedForTheTrashIsNotServed() throws Exception {
     when(trashService.isInTrash(node)).thenThrow(new RepositoryException("down"));
     sessionOfTheUser(MEMBER);
 
-    assertAnsweredAsAMissingNode(contentFailure());
+    RepositoryException failure = contentFailure();
+
+    assertFalse(failure.getMessage(), String.valueOf(failure.getMessage()).contains(DOC_ID));
+    assertFalse(failure.getMessage(), String.valueOf(failure.getMessage()).contains(WORKSPACE));
   }
 
   @Test
-  public void theContentOfAnEditorSessionOnADocumentInTheTrashIsGivenToAPlatformAdministrator() throws Exception {
+  public void theContentOfAnEditorSessionOnADocumentInTheTrashIsAnsweredAsOnAMissingNodeToAPlatformAdministratorNoRecycleBinLetsViewIt()
+                                                                                                                                   throws Exception {
     when(trashService.isInTrash(node)).thenReturn(true);
     sessionOfTheUser(ADMINISTRATOR);
 
-    assertNotNull(service.getContent(USER, "key"));
+    assertAnsweredAsAMissingNode(contentNotFound());
   }
 
   @Test
@@ -287,6 +292,47 @@ public class TrashedDocumentReadTest {
     liveDocumentOfAVersion();
 
     assertNotNull(service.getDocumentById(WORKSPACE, "version"));
+  }
+
+  /**
+   * The content of an editor session on a version is read as the document the
+   * version versions is: by the Recycle Bin rule, administrators included.
+   */
+  @Test
+  public void theContentOfAnEditorSessionOnAVersionOfADocumentInTheTrashIsAnsweredAsMissingToAUserWhoIsNotAnAdministrator()
+                                                                                                                         throws Exception {
+    Node live = liveDocumentOfAVersion();
+    when(trashService.isInTrash(live)).thenReturn(true);
+    sessionOfTheUser(MEMBER, "version");
+
+    assertThrows(DocumentNotFoundException.class, () -> service.getContent(USER, "key"));
+  }
+
+  @Test
+  public void theContentOfAnEditorSessionOnAVersionOfADocumentInTheTrashIsAnsweredAsMissingToAPlatformAdministratorNoRecycleBinLetsViewIt()
+                                                                                                                                       throws Exception {
+    Node live = liveDocumentOfAVersion();
+    when(trashService.isInTrash(live)).thenReturn(true);
+    sessionOfTheUser(ADMINISTRATOR, "version");
+
+    assertThrows(DocumentNotFoundException.class, () -> service.getContent(USER, "key"));
+  }
+
+  @Test
+  public void theContentOfAnEditorSessionOnAVersionWhoseDocumentCannotBeFoundIsAnsweredAsMissing() throws Exception {
+    liveDocumentOfAVersion();
+    when(sessionOfTheVersion().getNodeByUUID("live")).thenThrow(new ItemNotFoundException("gone"));
+    sessionOfTheUser(MEMBER, "version");
+
+    assertThrows(DocumentNotFoundException.class, () -> service.getContent(USER, "key"));
+  }
+
+  @Test
+  public void theContentOfAnEditorSessionOnAVersionOfADocumentOutsideTheTrashIsServed() throws Exception {
+    liveDocumentOfAVersion();
+    sessionOfTheUser(MEMBER, "version");
+
+    assertEquals("abc", new String(service.getContent(USER, "key").getData().readAllBytes()));
   }
 
   /**
@@ -604,33 +650,42 @@ public class TrashedDocumentReadTest {
     return new OnlyofficeDocumentEditorPlugin(service, bundles, cometd, linkManager);
   }
 
-  /** The failure of the content fetch of the editor session, which a node that does not exist makes with the same type. */
+  /** The failure of the content fetch of the editor session. */
   private RepositoryException contentFailure() throws Exception {
     return assertThrows(RepositoryException.class, () -> service.getContent(USER, "key"));
   }
 
   /**
-   * The failure is the one a node that does not exist makes in the same fetch,
-   * the lookup of the node failing, and it names neither the document nor the
-   * workspace.
+   * The content fetch of the editor session answered as a document that does
+   * not exist, which no Recycle Bin lets the user view.
    */
-  private void assertAnsweredAsAMissingNode(RepositoryException failure) throws Exception {
+  private DocumentNotFoundException contentNotFound() throws Exception {
+    return assertThrows(DocumentNotFoundException.class, () -> service.getContent(USER, "key"));
+  }
+
+  /**
+   * The failure is the one a node that does not exist makes in the same fetch,
+   * the lookup of the node failing.
+   */
+  private void assertAnsweredAsAMissingNode(DocumentNotFoundException failure) throws Exception {
     doThrow(new ItemNotFoundException("gone")).when(service).nodeByUUID(WORKSPACE, DOC_ID);
-    RepositoryException missing = contentFailure();
+    DocumentNotFoundException missing = contentNotFound();
 
     assertEquals(missing.getClass(), failure.getClass());
-    assertFalse(failure.getMessage(), String.valueOf(failure.getMessage()).contains(DOC_ID));
-    assertFalse(failure.getMessage(), String.valueOf(failure.getMessage()).contains(WORKSPACE));
   }
 
   private void sessionOfTheUser(Identity identity) throws Exception {
+    sessionOfTheUser(identity, DOC_ID);
+  }
+
+  private void sessionOfTheUser(Identity identity, String docId) throws Exception {
     CachedEditorConfigStorage storage = mock(CachedEditorConfigStorage.class);
     Config config = mock(Config.class);
     Config.Document document = mock(Config.Document.class);
     // the content is served only for the document key of a configuration
     when(document.getKey()).thenReturn("key");
     when(config.getWorkspace()).thenReturn(WORKSPACE);
-    when(config.getDocId()).thenReturn(DOC_ID);
+    when(config.getDocId()).thenReturn(docId);
     when(config.getDocument()).thenReturn(document);
     ConcurrentHashMap<String, Config> byUser = new ConcurrentHashMap<>();
     byUser.put(USER, config);
