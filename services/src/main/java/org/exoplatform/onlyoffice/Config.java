@@ -820,6 +820,24 @@ public class Config implements Externalizable {
     public Document withPermissions(Permissions newPermissions) {
       return new Document(key, fileType, title, url, info, newPermissions);
     }
+
+    /**
+     * Gives a copy of this document whose info does not name the parent
+     * folder. A document with no folder in its info is returned as is.
+     *
+     * @return a document that does not reveal the parent folder
+     */
+    protected Document withoutFolder() {
+      if (info == null || info.folder == null) {
+        return this;
+      }
+      return new Document(key,
+                          fileType,
+                          title,
+                          url,
+                          new Info(info.owner, info.uploaded, OnlyofficeEditorServiceImpl.HIDDEN_FOLDER),
+                          permissions);
+    }
   }
 
   /**
@@ -1680,7 +1698,70 @@ public class Config implements Externalizable {
                                                                                                               .append('/')
                                                                                                               .append(docId)
                                                                                                               .toString();
-    return copyWithout(idDownloadUrl, null);
+    return copyWithout(idDownloadUrl, null).withoutFolder(null);
+  }
+
+  /**
+   * Create a copy of this configuration whose display path and document info
+   * do not name the parent folder of the document: the folder is replaced by
+   * the hidden folder mark. The token is signed again over the changed
+   * document when a secret is given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret) {
+    EditorPage page = editorPage == null ? null
+                                         : new EditorPage(editorPage.getComment(),
+                                                          editorPage.getRenameAllowed(),
+                                                          hiddenFolderDisplayPath(editorPage.getDisplayPath()),
+                                                          editorPage.getLastModifier(),
+                                                          editorPage.getLastModified(),
+                                                          editorPage.getDrive());
+    Document hiddenDocument = document.withoutFolder();
+    Config config = new Config(documentserverUrl,
+                               platformRestUrl,
+                               editorUrl,
+                               explorerUri,
+                               documentType,
+                               workspace,
+                               path,
+                               downloadUrl,
+                               page,
+                               isActivity,
+                               docId,
+                               hiddenDocument,
+                               editorConfig);
+    config.token = token;
+    config.backTo = backTo;
+    if (documentserverSecret != null && !documentserverSecret.trim().isEmpty()) {
+      config.token = Jwts.builder()
+                         .setSubject("exo-onlyoffice")
+                         .claim("document", hiddenDocument)
+                         .claim("editorConfig", editorConfig)
+                         .claim("documentType", documentType)
+                         .signWith(Keys.hmacShaKeyFor(documentserverSecret.getBytes()))
+                         .compact();
+    }
+    return config;
+  }
+
+  /**
+   * Replaces the parent folder of a display path (drive, colon, parent
+   * folder, slash, title) by the hidden folder mark. Everything between the
+   * first colon and the last slash is dropped.
+   */
+  private static String hiddenFolderDisplayPath(String displayPath) {
+    if (displayPath == null) {
+      return null;
+    }
+    int colon = displayPath.indexOf(':');
+    int slash = displayPath.lastIndexOf('/');
+    if (colon < 0 || slash < colon) {
+      return OnlyofficeEditorServiceImpl.HIDDEN_FOLDER;
+    }
+    return displayPath.substring(0, colon + 1) + OnlyofficeEditorServiceImpl.HIDDEN_FOLDER + displayPath.substring(slash);
   }
 
   /**

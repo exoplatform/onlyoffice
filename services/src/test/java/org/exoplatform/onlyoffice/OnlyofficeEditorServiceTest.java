@@ -3420,8 +3420,60 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
 
     // Then
     assertEquals(404, response.getStatus());
-    assertNull(response.getEntity());
+    assertEquals("{\"error\":\"Document not found\"}", response.getEntity());
     startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A version the caller can read, of a document the caller cannot read, is
+   * answered as not found: reading the live document is the access check of a
+   * version download.
+   */
+  @Test
+  public void testDownloadByIdOfReadableVersionIsNotFoundWhenItsDocumentIsNotReadable() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Private/Folder", "Unreadable Document.docx");
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    String frozenId = ((NodeImpl) version.getNode("jcr:frozenNode")).getIdentifier();
+    node.setPermissions(Map.of("someone-else", new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+    // the version itself is readable by the caller
+    assertNotNull(session.getNodeByUUID(frozenId));
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  frozenId);
+
+    // Then
+    assertEquals(404, response.getStatus());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * The editor configuration of a user who cannot be given the location of
+   * the document does not name its parent folder, and the configuration the
+   * co-editors share keeps it.
+   */
+  @Test
+  public void testCreateEditorGivesNoParentFolderToUserWithoutDocumentLocation() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Located Document.docx");
+    Config own = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // When
+    Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // Then
+    assertFalse(other.getEditorConfig().isCanAccessDocumentLocation());
+    assertEquals("...", other.getDocument().getInfo().getFolder());
+    assertFalse(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Folder"));
+    assertEquals("Folder", own.getDocument().getInfo().getFolder());
+    assertTrue(own.getEditorPage().getDisplayPath(), own.getEditorPage().getDisplayPath().contains("Folder"));
     node.remove();
   }
 

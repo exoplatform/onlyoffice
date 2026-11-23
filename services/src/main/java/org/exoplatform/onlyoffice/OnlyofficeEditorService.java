@@ -313,11 +313,20 @@ public interface OnlyofficeEditorService {
   Node getDocumentById(String workspace, String uuid) throws RepositoryException, DocumentNotFoundException;
 
   /**
-   * Tells whether the download of documents is suspended by the administrator.
+   * Gives the content of a document, or of one of its versions, by its id,
+   * read with the session of the caller, with the name it is downloaded as.
    *
-   * @return true when the download is suspended
+   * @param workspace the workspace
+   * @param fileId the id of the document or of one of its versions
+   * @return {@link DocumentContent} the content, with its type and its name
+   * @throws DocumentNotFoundException when the document does not exist, is
+   *           not a file, or cannot be read by the caller
+   * @throws IllegalAccessException when the download is suspended by the
+   *           administrator
+   * @throws OnlyofficeEditorException when the content cannot be read
    */
-  boolean isDownloadSuspended();
+  DocumentContent getDocumentContent(String workspace,
+                                     String fileId) throws DocumentNotFoundException, IllegalAccessException, OnlyofficeEditorException;
 
   /**
    * Builds status object based on params. Obtains the config

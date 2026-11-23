@@ -30,7 +30,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
@@ -43,7 +47,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.exoplatform.onlyoffice.Config;
+import org.exoplatform.onlyoffice.DocumentContent;
 import org.exoplatform.onlyoffice.DocumentNotFoundException;
+import org.exoplatform.onlyoffice.OnlyofficeEditorException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
@@ -60,6 +66,10 @@ import org.exoplatform.services.security.Identity;
 class ViewerConfigLocationTest {
 
   private static final String     PATH         = "/Users/o___/ow___/owner/Private/Folder/report.docx";
+
+  private static final String     FILE_ID      = "0123456789abcdef0123456789abcdef";
+
+  private static final String     SECRET       = "a-document-server-secret-of-at-least-32-bytes";
 
   private static final String     EXPLORER_URL = "http://localhost:8080/portal/private/documents?path=Folder/report.docx";
 
@@ -253,12 +263,85 @@ class ViewerConfigLocationTest {
   }
 
   @Test
-  void theDownloadIsForbiddenWhileTheAdministratorSuspendedIt() {
-    when(editors.isDownloadSuspended()).thenReturn(true);
+  void theDownloadIsForbiddenWhileTheAdministratorSuspendedIt() throws Exception {
+    when(editors.getDocumentContent(anyString(), anyString())).thenThrow(new IllegalAccessException("suspended /Users/o___/owner"));
 
-    Response response = service.download("collaboration", "0123456789abcdef0123456789abcdef");
+    Response response = service.download("collaboration", FILE_ID);
 
     assertEquals(403, response.getStatus());
+    assertErrorAnswer(response, "Download is not allowed");
+  }
+
+  @Test
+  void theDownloadOfAMissingOrUnreadableDocumentIsNotFound() throws Exception {
+    when(editors.getDocumentContent(anyString(), anyString())).thenThrow(new DocumentNotFoundException("marker " + PATH));
+
+    Response response = service.download("collaboration", FILE_ID);
+
+    assertEquals(404, response.getStatus());
+    assertErrorAnswer(response, "Document not found");
+  }
+
+  @Test
+  void theDownloadFailureAnswersWithoutItsMessage() throws Exception {
+    when(editors.getDocumentContent(anyString(), anyString())).thenThrow(new OnlyofficeEditorException("Cannot read " + PATH));
+
+    Response response = service.download("collaboration", FILE_ID);
+
+    assertEquals(500, response.getStatus());
+    assertErrorAnswer(response, "Cannot download the document");
+  }
+
+  @Test
+  void aMalformedDownloadReferenceIsRefusedWithAnUncachedAnswer() {
+    Response response = service.download("collaboration", "../Users/john");
+
+    assertEquals(400, response.getStatus());
+    assertErrorAnswer(response, "Invalid document reference");
+  }
+
+  @Test
+  void theViewerConfigurationErrorsAreNotCached() throws Exception {
+    when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString()))
+                                                                                             .thenThrow(new DocumentNotFoundException("x"))
+                                                                                             .thenThrow(new RepositoryException("y"));
+
+    assertErrorAnswer(service.viewerConfig(request, "collaboration", "file-id"), "Document not found");
+    assertErrorAnswer(service.viewerConfig(request, "collaboration", "file-id"), "Cannot create viewer config");
+  }
+
+  @Test
+  void theDownloadIsGivenFromTheContentTheServiceReads() throws Exception {
+    when(editors.getDocumentContent("collaboration", FILE_ID)).thenReturn(new DocumentContent() {
+      @Override
+      public InputStream getData() {
+        return new ByteArrayInputStream("data".getBytes());
+      }
+
+      @Override
+      public String getType() {
+        return "text/plain";
+      }
+
+      @Override
+      public String getName() {
+        return "report.docx";
+      }
+    });
+
+    Response response = service.download("collaboration", FILE_ID);
+
+    assertEquals(200, response.getStatus());
+    assertEquals("attachment; filename=\"report.docx\"; filename*=UTF-8''report.docx",
+                 response.getMetadata().getFirst("Content-Disposition"));
+    CacheControl cacheControl = (CacheControl) response.getMetadata().getFirst("Cache-Control");
+    assertTrue(cacheControl.isNoStore() && cacheControl.isPrivate());
+  }
+
+  private void assertErrorAnswer(Response response, String message) {
+    assertEquals("{\"error\":\"" + message + "\"}", response.getEntity());
+    CacheControl cacheControl = (CacheControl) response.getMetadata().getFirst("Cache-Control");
+    assertTrue(cacheControl.isNoStore() && cacheControl.isPrivate());
   }
 
   @Test
@@ -270,7 +353,48 @@ class ViewerConfigLocationTest {
     assertNull(editorConfig.getPath());
     assertNull(editorConfig.getExplorerUrl());
     assertFalse(editorConfig.toJSON().contains("Folder"), editorConfig.toJSON());
+    assertEquals("spaces/My Space:.../report.docx", editorConfig.getEditorPage().getDisplayPath());
+    assertEquals("...", editorConfig.getDocument().getInfo().getFolder());
     assertEquals(PATH, config.getPath());
+    // the stored configuration keeps its own, as it is shared by the co-editors
+    assertEquals("spaces/My Space:Folder/report.docx", config.getEditorPage().getDisplayPath());
+    assertEquals("Folder", config.getDocument().getInfo().getFolder());
+  }
+
+  @Test
+  void theTokenOfAnEditorConfigurationWithoutFolderIsSignedAgainOverItsDocument() {
+    Config config = configWithoutBrowsableFolder();
+
+    Config hidden = config.withoutFolder(SECRET);
+
+    assertTrue(payload(config.getToken()).contains("Folder"));
+    assertNotNull(hidden.getToken());
+    assertFalse(payload(hidden.getToken()).contains("Folder"), payload(hidden.getToken()));
+    assertTrue(payload(hidden.getToken()).contains("..."));
+    assertEquals(config.getEditorUrl(), hidden.getEditorUrl());
+    assertEquals(config.getDocument().getKey(), hidden.getDocument().getKey());
+  }
+
+  @Test
+  void aDisplayPathThatCannotBeSplitIsHiddenWhole() {
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
+                          .key("document-key")
+                          .displayPath("Folder only")
+                          .folder("Folder")
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+
+    assertEquals("...", config.withoutFolder(null).getEditorPage().getDisplayPath());
+    // whatever the folder and the title hold, nothing between the first colon and the last slash stays
+    assertEquals("spaces/a:.../report.docx",
+                 Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
+                       .key("document-key")
+                       .displayPath("spaces/a:b:Folder/c/report.docx")
+                       .generateUrls("http://localhost:8080/rest")
+                       .build()
+                       .withoutFolder(null)
+                       .getEditorPage()
+                       .getDisplayPath());
   }
 
   @Test
@@ -295,9 +419,15 @@ class ViewerConfigLocationTest {
       Config editorConfig = (Config) response.getEntity();
       assertNull(editorConfig.getPath());
       assertNull(editorConfig.getExplorerUrl());
+      assertEquals("spaces/My Space:.../report.docx", editorConfig.getEditorPage().getDisplayPath());
+      assertEquals("...", editorConfig.getDocument().getInfo().getFolder());
     } finally {
       ConversationState.setCurrent(null);
     }
+  }
+
+  private static String payload(String token) {
+    return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
   }
 
   private Config configWithDownloadLink() {
@@ -332,6 +462,9 @@ class ViewerConfigLocationTest {
                  .mode(OnlyofficeEditorService.VIEW_MODE)
                  .explorerUri(EXPLORER_URL)
                  .downloadUrl("http://localhost:8080/download")
+                 .displayPath("spaces/My Space:Folder/report.docx")
+                 .folder("Folder")
+                 .secret(SECRET)
                  .canAccessDocumentLocation(false)
                  .generateUrls("http://localhost:8080/rest")
                  .build();

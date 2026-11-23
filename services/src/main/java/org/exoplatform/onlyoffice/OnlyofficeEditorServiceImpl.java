@@ -30,6 +30,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -65,6 +66,7 @@ import java.util.stream.Collectors;
 import javax.jcr.AccessDeniedException;
 import javax.jcr.Item;
 import javax.jcr.ItemNotFoundException;
+import javax.jcr.NoSuchWorkspaceException;
 import javax.jcr.Node;
 import javax.jcr.PathNotFoundException;
 import javax.jcr.Property;
@@ -865,6 +867,11 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       cachedEditorConfigStorage.saveConfig(config.getDocument().getKey(), config,false);
       cachedEditorConfigStorage.saveConfig(config.getDocId(),config,false);
 
+    }
+    if (!canAccessDocumentLocation(node, userId)) {
+      // the cached configuration is shared by the co-editors: the user gets a
+      // copy that does not name the parent folder, signed again
+      return config.withoutFolder(documentserverSecret);
     }
     return config;
   }
@@ -3955,8 +3962,65 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * {@inheritDoc}
    */
   @Override
-  public boolean isDownloadSuspended() {
-    return isSuspendDownloadDocument();
+  public DocumentContent getDocumentContent(String workspace,
+                                            String fileId) throws DocumentNotFoundException,
+                                                           IllegalAccessException,
+                                                           OnlyofficeEditorException {
+    if (isSuspendDownloadDocument()) {
+      throw new IllegalAccessException("The download of documents is suspended");
+    }
+    try {
+      Node node = getDocumentById(workspace, fileId);
+      boolean frozenFile = node.isNodeType("nt:frozenNode") && node.hasProperty("jcr:frozenPrimaryType")
+          && "nt:file".equals(node.getProperty("jcr:frozenPrimaryType").getString());
+      if (!node.isNodeType("nt:file") && !frozenFile) {
+        throw new DocumentNotFoundException("Not a file: " + fileId);
+      }
+      // The access check of a version download is this read of its live
+      // document with the session of the caller: a version is under the version
+      // storage, which the caller's rights on the document do not govern, so a
+      // version of a document the caller cannot read is not found
+      Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString()) : node;
+      Node content = node.getNode("jcr:content");
+      InputStream data = content.getProperty("jcr:data").getStream();
+      String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
+                                                            : "application/octet-stream";
+      String name = downloadFileName(document);
+      return new DocumentContent() {
+        @Override
+        public InputStream getData() {
+          return data;
+        }
+
+        @Override
+        public String getType() {
+          return mimeType;
+        }
+
+        @Override
+        public String getName() {
+          return name;
+        }
+      };
+    } catch (AccessDeniedException | PathNotFoundException | ItemNotFoundException | NoSuchWorkspaceException e) {
+      LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
+      throw new DocumentNotFoundException("The document not found with uuid: " + fileId);
+    } catch (RepositoryException e) {
+      throw new OnlyofficeEditorException("Cannot read the document content for fileId: " + fileId, e);
+    }
+  }
+
+  private String downloadFileName(Node node) throws RepositoryException {
+    String fileName = node.hasProperty("exo:title") ? node.getProperty("exo:title").getString() : node.getName();
+    try {
+      // the name of an old uploaded file can be already encoded
+      fileName = URLDecoder.decode(fileName, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      LOG.debug("The file name is already decoded");
+    }
+    fileName = Text.unescapeIllegalJcrChars(fileName);
+    // the asterisk is left as is by the encoder, and is not allowed in an extended parameter value
+    return URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A");
   }
 
   protected boolean isSuspendDownloadDocument() {
