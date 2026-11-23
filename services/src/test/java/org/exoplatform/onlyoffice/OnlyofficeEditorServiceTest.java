@@ -3288,6 +3288,110 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A user who holds a read right on a document of another user's personal
+   * drive, by a direct share, is not given its location.
+   */
+  @Test
+  public void testDocumentLocationNotGivenForDirectShareInAnotherUserDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Private/Folder", "Shared Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertFalse(canAccess);
+    node.remove();
+  }
+
+  /**
+   * A user is not given the location of a public document of another user's
+   * personal drive.
+   */
+  @Test
+  public void testDocumentLocationNotGivenForPublicDocumentInAnotherUserDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Public", "Public Document.docx");
+    node.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    node.save();
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertFalse(canAccess);
+    node.remove();
+  }
+
+  /**
+   * The owner of a personal drive is given the location of a document in it.
+   */
+  @Test
+  public void testDocumentLocationGivenToOwnerOfPersonalDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Own Document.docx");
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertTrue(canAccess);
+    node.remove();
+  }
+
+  /**
+   * A member of the space is given the location of a document in its drive,
+   * and a user who is not a member is not, whatever right the document grants
+   * to the user.
+   */
+  @Test
+  public void testDocumentLocationGivenOnlyToMemberOfSpace() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Space Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(false);
+    Mockito.when(spaceService.isMember(space, "member")).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, "member");
+      boolean canAccessAsOther = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+      // Then
+      assertTrue(canAccessAsMember);
+      assertFalse(canAccessAsOther);
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+  private NodeImpl documentIn(String folderPath, String title) throws Exception {
+    NodeImpl node = createDocument(title, "nt:file", "testContent", false);
+    Node folder = session.getRootNode();
+    for (String segment : folderPath.substring(1).split("/")) {
+      folder = folder.hasNode(segment) ? folder.getNode(segment) : folder.addNode(segment, "nt:folder");
+    }
+    session.save();
+    session.move(node.getPath(), folderPath + "/" + node.getName());
+    session.save();
+    return (NodeImpl) session.getNodeByUUID(node.getUUID());
+  }
+
+  private void setSpaceService(SpaceService spaceService) throws Exception {
+    java.lang.reflect.Field field = OnlyofficeEditorServiceImpl.class.getDeclaredField("spaceService");
+    field.setAccessible(true);
+    field.set(onlyofficeEditorService, spaceService);
+  }
+
+  /**
    * An anonymous visitor asks for the viewer of a document that grants no read
    * right to any user: the document is read through the request's anonymous
    * session, which refuses it.

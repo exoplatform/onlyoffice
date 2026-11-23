@@ -1584,15 +1584,25 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     return null;
   }
 
-  private boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
+  /**
+   * Tells whether the user may be shown the location of the document: the
+   * document is in the user's own personal drive, or in a space the user is a
+   * member of. A read right on the document itself (a direct share, a public
+   * document) does not give its location.
+   *
+   * @param node the document node
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the user can be given the location of the document
+   * @throws RepositoryException when the path of the document cannot be read
+   */
+  protected boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
     if (userId == null) {
       // An anonymous visitor (public site viewer) has no drive or space to browse
       return false;
     }
     String path = node.getPath();
-    String[] permissions = new String[] { PermissionType.READ };
     if (path.startsWith(usersPath)) {
-      return PermissionUtil.hasPermissions(node, userId, permissions);
+      return userId.equals(getUserId(path));
     }
     if (path.startsWith(groupsPath)) {
       String spaceName = extractSpacePrettyName(path);
@@ -1600,7 +1610,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       if (space == null && spaceName != null) {
         space = spaceService.getSpaceByGroupId("/spaces/" + spaceName);
       }
-      return space != null && (PermissionUtil.hasPermissions(node, userId, permissions) || spaceService.isMember(space, userId));
+      return space != null && spaceService.isMember(space, userId);
     }
     return false;
   }
