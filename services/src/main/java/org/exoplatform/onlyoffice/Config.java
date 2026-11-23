@@ -1702,23 +1702,42 @@ public class Config implements Externalizable {
   }
 
   /**
-   * Create a copy of this configuration whose display path and document info
-   * do not name the parent folder of the document: the folder is replaced by
-   * the hidden folder mark. The token is signed again over the changed
-   * document when a secret is given.
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document: the folder is replaced by the hidden folder
+   * mark. The token is signed again over the changed document when a secret is
+   * given.
    *
    * @param documentserverSecret the document server secret, <code>null</code>
    *          or blank to keep the token as it is
    * @return {@link Config} a copy that does not reveal the parent folder
    */
   public Config withoutFolder(String documentserverSecret) {
-    EditorPage page = editorPage == null ? null
-                                         : new EditorPage(editorPage.getComment(),
-                                                          editorPage.getRenameAllowed(),
-                                                          hiddenFolderDisplayPath(editorPage.getDisplayPath()),
-                                                          editorPage.getLastModifier(),
-                                                          editorPage.getLastModified(),
-                                                          editorPage.getDrive());
+    return withoutFolder(documentserverSecret, null);
+  }
+
+  /**
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document, and whose display path is the given one,
+   * computed for the user it is given to (so it names no folder the user
+   * cannot browse). The token is signed again over the changed document when a
+   * secret is given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @param displayPath the display path of the user, <code>null</code> to keep
+   *          the one of this configuration
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret, String displayPath) {
+    EditorPage page = editorPage;
+    if (editorPage != null && displayPath != null) {
+      page = new EditorPage(editorPage.getComment(),
+                            editorPage.getRenameAllowed(),
+                            displayPath,
+                            editorPage.getLastModifier(),
+                            editorPage.getLastModified(),
+                            editorPage.getDrive());
+    }
     Document hiddenDocument = document.withoutFolder();
     Config config = new Config(documentserverUrl,
                                platformRestUrl,
@@ -1745,23 +1764,6 @@ public class Config implements Externalizable {
                          .compact();
     }
     return config;
-  }
-
-  /**
-   * Replaces the parent folder of a display path (drive, colon, parent
-   * folder, slash, title) by the hidden folder mark. Everything between the
-   * first colon and the last slash is dropped.
-   */
-  private static String hiddenFolderDisplayPath(String displayPath) {
-    if (displayPath == null) {
-      return null;
-    }
-    int colon = displayPath.indexOf(':');
-    int slash = displayPath.lastIndexOf('/');
-    if (colon < 0 || slash < colon) {
-      return OnlyofficeEditorServiceImpl.HIDDEN_FOLDER;
-    }
-    return displayPath.substring(0, colon + 1) + OnlyofficeEditorServiceImpl.HIDDEN_FOLDER + displayPath.substring(slash);
   }
 
   /**

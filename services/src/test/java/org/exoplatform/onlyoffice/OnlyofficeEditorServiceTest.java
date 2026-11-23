@@ -3478,6 +3478,59 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A user the document was shared to keeps the folder of their own link to it
+   * in the display path, while the folder of the document is not named.
+   */
+  @Test
+  public void testCreateEditorKeepsOwnFolderOfSharedDocumentInDisplayPath() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Shared Document.docx");
+    NodeImpl link = documentIn("/Users/r___/ro___/root/Documents/Received", "Shared Document.docx");
+    editorService.addFilePreferences(node, "root", link.getPath());
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // When
+    Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // Then
+    assertFalse(other.getEditorConfig().isCanAccessDocumentLocation());
+    assertEquals("...", other.getDocument().getInfo().getFolder());
+    assertTrue(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Received"));
+    assertFalse(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Folder"));
+    link.remove();
+    node.remove();
+  }
+
+  /**
+   * The display path of a document of a space names its folder to a member of
+   * the space, and not to a user who is not a member.
+   */
+  @Test
+  public void testDisplayPathOfSpaceDocumentNamesFolderOnlyToMember() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Space Document.docx");
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(false);
+    Mockito.when(spaceService.isMember(space, "member")).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      // When
+      String forMember = onlyofficeEditorService.getDisplayPath(node, "member");
+      String forOther = onlyofficeEditorService.getDisplayPath(node, USER_USERNAME);
+
+      // Then
+      assertTrue(forMember, forMember.endsWith(":Folder/Space Document.docx"));
+      assertTrue(forOther, forOther.endsWith(":.../Space Document.docx"));
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+  /**
    * A download request for an id that is not an identifier is refused.
    */
   @Test

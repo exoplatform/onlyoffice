@@ -357,7 +357,6 @@ class ViewerConfigLocationTest {
     assertEquals("...", editorConfig.getDocument().getInfo().getFolder());
     assertEquals(PATH, config.getPath());
     // the stored configuration keeps its own, as it is shared by the co-editors
-    assertEquals("spaces/My Space:Folder/report.docx", config.getEditorPage().getDisplayPath());
     assertEquals("Folder", config.getDocument().getInfo().getFolder());
   }
 
@@ -376,25 +375,16 @@ class ViewerConfigLocationTest {
   }
 
   @Test
-  void aDisplayPathThatCannotBeSplitIsHiddenWhole() {
-    Config config = Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
-                          .key("document-key")
-                          .displayPath("Folder only")
-                          .folder("Folder")
-                          .generateUrls("http://localhost:8080/rest")
-                          .build();
+  void theDisplayPathGivenForTheUserReplacesTheOneOfTheSharedConfiguration() {
+    Config config = configWithoutBrowsableFolder();
 
-    assertEquals("...", config.withoutFolder(null).getEditorPage().getDisplayPath());
-    // whatever the folder and the title hold, nothing between the first colon and the last slash stays
-    assertEquals("spaces/a:.../report.docx",
-                 Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
-                       .key("document-key")
-                       .displayPath("spaces/a:b:Folder/c/report.docx")
-                       .generateUrls("http://localhost:8080/rest")
-                       .build()
-                       .withoutFolder(null)
-                       .getEditorPage()
-                       .getDisplayPath());
+    Config hidden = config.withoutFolder(null, "Documents:Shared/report.docx");
+
+    assertEquals("Documents:Shared/report.docx", hidden.getEditorPage().getDisplayPath());
+    assertEquals("...", hidden.getDocument().getInfo().getFolder());
+    assertEquals(config.getEditorPage().getDrive(), hidden.getEditorPage().getDrive());
+    // the shared configuration is left as it is
+    assertEquals("spaces/My Space:.../report.docx", config.getEditorPage().getDisplayPath());
   }
 
   @Test
@@ -462,7 +452,7 @@ class ViewerConfigLocationTest {
                  .mode(OnlyofficeEditorService.VIEW_MODE)
                  .explorerUri(EXPLORER_URL)
                  .downloadUrl("http://localhost:8080/download")
-                 .displayPath("spaces/My Space:Folder/report.docx")
+                 .displayPath("spaces/My Space:.../report.docx")
                  .folder("Folder")
                  .secret(SECRET)
                  .canAccessDocumentLocation(false)

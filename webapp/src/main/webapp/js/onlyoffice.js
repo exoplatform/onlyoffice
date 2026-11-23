@@ -1156,7 +1156,11 @@
         return;
       }
       var $bar = $("#editor-drawer");
+      // the folder breadcrumb of a space document is built from its path; the one of a personal drive comes from the
+      // display path, which the server gives for the user (the own folder of a shared document included)
+      var showFolder = true;
       if (drive.startsWith('spaces/')) {
+        showFolder = hasLocation;
         var folders = config.editorPage.displayPath.split(':')[1].split('/');
         var title = folders.pop();
         var spaceName = drive.split('spaces/')[1];
@@ -1206,7 +1210,7 @@
         $bar.find("a[rel=tooltip]").not(".document-title a[rel=tooltip]").tooltip();
       }
       var $pathElem = $bar.find(".document-path");
-      if (hasLocation) {
+      if (showFolder) {
         // folder and document names are shown as text, each folder followed by an arrow
         var $folderElem = $("<span class='folder'></span>");
         pathFolders.forEach(function(folder, index) {

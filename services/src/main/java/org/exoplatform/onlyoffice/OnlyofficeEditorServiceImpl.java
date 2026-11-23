@@ -870,8 +870,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     }
     if (!canAccessDocumentLocation(node, userId)) {
       // the cached configuration is shared by the co-editors: the user gets a
-      // copy that does not name the parent folder, signed again
-      return config.withoutFolder(documentserverSecret);
+      // copy that does not name the parent folder, signed again, and the
+      // display path computed for this user
+      return config.withoutFolder(documentserverSecret, getDisplayPath(node, userId));
     }
     return config;
   }
@@ -3821,6 +3822,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
         } else {
           drive = driveData.getName();
         }
+      }
+      if (!node.getPath().startsWith(usersPath) && !canAccessDocumentLocation(node, userId)) {
+        // a user who cannot browse the folder is not told its name
+        parentFolder = HIDDEN_FOLDER;
       }
       return drive + ":" + parentFolder + "/" + title;
     } catch (Exception e) {
