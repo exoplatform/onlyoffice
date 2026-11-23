@@ -1458,12 +1458,27 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         + "explicitly to choose where the result is stored.").formatted(documentId));
   }
 
+  /**
+   * Tells whether the caller may be given the path and the parent folder id of
+   * the document: the same decision as the editor configuration. A caller who
+   * may not browse the folder gets neither.
+   */
+  private boolean canShowLocation(Node node, String documentId) {
+    try {
+      return onlyofficeEditorService.canAccessDocumentLocation(node, getCurrentUserName());
+    } catch (RepositoryException e) {
+      LOG.debug("Could not check the location access of node {}", documentId, e);
+      return false;
+    }
+  }
+
   private OfficeDocumentModel toModelFromNode(Node node, String documentId) {
     String path = "";
     String mimeType = "application/octet-stream";
     String parentFolderId = null;
+    boolean locationAllowed = canShowLocation(node, documentId);
     try {
-      path = node.getPath();
+      path = locationAllowed ? node.getPath() : "";
     } catch (RepositoryException e) {
       LOG.debug("Could not read path of node {}", documentId, e);
     }
@@ -1473,7 +1488,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       LOG.debug("Could not read mime type of node {}", documentId, e);
     }
     try {
-      Node parent = node.getParent();
+      Node parent = locationAllowed ? node.getParent() : null;
       if (parent != null && parent.isNodeType("mix:referenceable")) {
         parentFolderId = parent.getUUID();
       }

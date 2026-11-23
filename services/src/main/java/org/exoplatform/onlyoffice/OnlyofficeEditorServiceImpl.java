@@ -1602,7 +1602,8 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * @return true when the user can be given the location of the document
    * @throws RepositoryException when the path of the document cannot be read
    */
-  protected boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
+  @Override
+  public boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
     if (userId == null) {
       // An anonymous visitor (public site viewer) has no drive or space to browse
       return false;

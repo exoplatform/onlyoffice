@@ -21,6 +21,7 @@ package org.exoplatform.onlyoffice.mcp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -248,6 +249,38 @@ public class OnlyofficeMcpToolTest {
     // builder.CreateFile("pptx") already produced, instead of appending a new one.
     assertTrue(script.contains("oPresentation.GetSlideByIndex(0)"));
     assertTrue(script.contains("__setSlideText(oSlide, \"Review\", [\"One\", \"Two\"])"));
+  }
+
+  @Test
+  public void editSpreadsheet_modify_givesPathAndParentToCallerWhoMayBrowseFolder() throws Exception {
+    Node node = stubExistingDocument("xlsx-2", "budget.xlsx",
+                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    stubParent(node, "folder-uuid");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(true);
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("xlsx"), eq("result.xlsx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 9 });
+
+    OfficeDocumentModel result = tool.editSpreadsheet("xlsx-2", null, null, "[{\"type\":\"add_sheet\",\"name\":\"Q3\"}]");
+
+    assertEquals("/Users/john/budget.xlsx", result.getPath());
+    assertEquals("folder-uuid", result.getParentFolderId());
+  }
+
+  @Test
+  public void editSpreadsheet_modify_givesNoPathNorParentToCallerWhoMayNotBrowseFolder() throws Exception {
+    Node node = stubExistingDocument("xlsx-3", "budget.xlsx",
+                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    stubParent(node, "folder-uuid");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("xlsx"), eq("result.xlsx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 9 });
+
+    OfficeDocumentModel result = tool.editSpreadsheet("xlsx-3", null, null, "[{\"type\":\"add_sheet\",\"name\":\"Q3\"}]");
+
+    assertEquals("xlsx-3", result.getId());
+    assertEquals("", result.getPath());
+    assertNull(result.getParentFolderId());
+    verify(editorService).saveNewVersion(eq(node), any(byte[].class), eq(USER));
   }
 
   @Test
@@ -622,6 +655,13 @@ public class OnlyofficeMcpToolTest {
     when(content.getProperty("jcr:mimeType")).thenReturn(mimeProp);
     when(mimeProp.getString()).thenReturn(mimeType);
     return node;
+  }
+
+  private void stubParent(Node node, String parentUuid) throws Exception {
+    Node parent = mock(Node.class);
+    when(parent.isNodeType("mix:referenceable")).thenReturn(true);
+    when(parent.getUUID()).thenReturn(parentUuid);
+    when(node.getParent()).thenReturn(parent);
   }
 
   private void stubTempNodeCreation(Node parent) throws Exception {

@@ -529,6 +529,19 @@ public interface OnlyofficeEditorService {
   void saveNewVersion(Node node, byte[] content, String userId) throws RepositoryException;
 
   /**
+   * Tells whether the user may be shown the location of the document: the
+   * document is in the user's own personal drive, or in a space the user is a
+   * member of. A read right on the document itself (a direct share, a public
+   * document) does not give its location.
+   *
+   * @param node the document node
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the user can be given the location of the document
+   * @throws RepositoryException when the path of the document cannot be read
+   */
+  boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException;
+
+  /**
    * Closes the editor configs a document conversion (a thumbnail, an export)
    * left active and that no editor ever opened, so that no co-editor joins
    * their keys. They stay resolvable by key until the closed configs retention
