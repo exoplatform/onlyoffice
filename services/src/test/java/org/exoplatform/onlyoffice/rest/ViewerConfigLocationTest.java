@@ -36,7 +36,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
-import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
 import javax.ws.rs.core.CacheControl;
@@ -92,7 +91,7 @@ class ViewerConfigLocationTest {
   @Test
   void aDocumentTheCallerCannotReadIsNotFoundWithoutItsLocation() throws Exception {
     when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString()))
-                                                                                             .thenThrow(new AccessDeniedException("marker "
+                                                                                             .thenThrow(new DocumentNotFoundException("marker "
                                                                                                  + PATH));
 
     Response response = service.viewerConfig(request, "collaboration", "file-id");

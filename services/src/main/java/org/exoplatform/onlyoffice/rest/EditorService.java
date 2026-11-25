@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import javax.annotation.security.RolesAllowed;
-import javax.jcr.AccessDeniedException;
 import javax.jcr.RepositoryException;
 import jakarta.servlet.http.HttpServletRequest;
 import javax.ws.rs.GET;
@@ -398,7 +397,7 @@ public class EditorService implements ResourceContainer {
                                            workspace,
                                            fileId);
       return Response.ok().entity(Config.forViewer(config, request.getRemoteUser())).cacheControl(noStore()).build();
-    } catch (DocumentNotFoundException | AccessDeniedException e) {
+    } catch (DocumentNotFoundException e) {
       LOG.debug("Viewer config not given for fileId: {}, workspace: {}", fileId, workspace, e);
       return error(Status.NOT_FOUND, "Document not found");
     } catch (OnlyofficeEditorException | RepositoryException e) {

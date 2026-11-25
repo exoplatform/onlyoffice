@@ -90,12 +90,13 @@ class OnlyofficeFileViewerTest {
   }
 
   @Test
-  void aVisitorWithoutAccountGetsNoDownloadLink() throws Exception {
+  void aVisitorWithoutAccountGetsTheIdBasedDownloadLink() throws Exception {
     when(request.getRemoteUser()).thenReturn(null);
     Config config = realConfig();
     when(editorService.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
 
-    assertNull(new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration").getDownloadUrl());
+    assertEquals("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/file-id",
+                 new OnlyofficeFileViewer().getFileViewerConfig("file-id", "collaboration").getDownloadUrl());
   }
 
   @Test

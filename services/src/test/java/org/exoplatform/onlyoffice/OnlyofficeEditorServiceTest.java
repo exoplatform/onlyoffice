@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import javax.jcr.AccessDeniedException;
 import javax.jcr.Node;
 import javax.jcr.Session;
 
@@ -3707,8 +3706,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     try {
       editorService.createViewer("http", "127.0.0.1", 8080, null, null, node.getUUID());
       fail("An anonymous visitor must not get the viewer of a document no user may read publicly");
-    } catch (AccessDeniedException e) {
-      // expected: the anonymous session cannot read the node
+    } catch (DocumentNotFoundException e) {
+      // expected: the anonymous session cannot read the node, answered as a missing document
     } finally {
       node.remove();
     }

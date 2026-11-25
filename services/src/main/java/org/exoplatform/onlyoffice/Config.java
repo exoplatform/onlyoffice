@@ -1759,13 +1759,14 @@ public class Config implements Externalizable {
                                editorConfig);
     config.token = token;
     config.backTo = backTo;
-    if (documentserverSecret != null && !documentserverSecret.trim().isEmpty()) {
+    SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
+    if (signingKey != null) {
       config.token = Jwts.builder()
                          .setSubject("exo-onlyoffice")
                          .claim("document", hiddenDocument)
                          .claim("editorConfig", editorConfig)
                          .claim("documentType", documentType)
-                         .signWith(Keys.hmacShaKeyFor(documentserverSecret.getBytes()))
+                         .signWith(signingKey)
                          .compact();
     }
     return config;

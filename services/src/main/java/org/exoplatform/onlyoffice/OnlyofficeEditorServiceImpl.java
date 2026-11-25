@@ -905,7 +905,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // it's path as docId
       docId = initDocument(workspace, docId);
     }
-    Node node = getDocumentById(workspace, docId);
+    Node node;
+    try {
+      node = getDocumentById(workspace, docId);
+    } catch (AccessDeniedException e) {
+      // a document the user may not read is answered as one that does not exist
+      throw new DocumentNotFoundException("The document not found with uuid: " + docId, e);
+    }
     String path = node.getPath();
 
     // only nt:file node or FrozenType node are supported for online edition

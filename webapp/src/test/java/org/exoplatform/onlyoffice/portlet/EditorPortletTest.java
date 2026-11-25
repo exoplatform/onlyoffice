@@ -148,7 +148,7 @@ class EditorPortletTest {
   }
 
   @Test
-  void testAnonymousVisitorPageCarriesNoDownloadLink() throws Exception {
+  void testAnonymousVisitorPageCarriesOnlyTheIdBasedDownloadLink() throws Exception {
     when(request.getRemoteUser()).thenReturn(null);
     when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
     Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", DOC_ID)
@@ -161,7 +161,8 @@ class EditorPortletTest {
     portlet.view(request, response);
 
     onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer(")
-        && !code.contains("rest/download"))));
+        && code.contains("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/" + DOC_ID)
+        && !code.contains("rest/download/report.docx"))));
   }
 
   @Test
