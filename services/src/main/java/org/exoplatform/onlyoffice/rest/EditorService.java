@@ -410,7 +410,9 @@ public class EditorService implements ResourceContainer {
   /**
    * Downloads the content of a document the caller can read, by its id. The
    * document is read with the session of the caller, and is answered as not
-   * found when the caller cannot read it.
+   * found when the caller cannot read it. A visitor without an account reads
+   * with the anonymous session, so it downloads only a document anyone may
+   * read, the one its viewer already shows.
    *
    * @param workspace the workspace
    * @param fileId the file id
@@ -418,7 +420,6 @@ public class EditorService implements ResourceContainer {
    */
   @GET
   @Path("/download/{workspace}/{fileId}")
-  @RolesAllowed("users")
   public Response download(@PathParam("workspace") String workspace, @PathParam("fileId") String fileId) {
     if (workspace == null || !WORKSPACE_PATTERN.matcher(workspace).matches() || fileId == null
         || !FILE_ID_PATTERN.matcher(fileId).matches()) {

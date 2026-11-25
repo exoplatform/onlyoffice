@@ -3426,6 +3426,54 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A visitor without an account downloads by its id a document anyone may
+   * read, the one its viewer shows.
+   */
+  @Test
+  public void testDownloadByIdGivesContentToVisitorWhenAnyoneMayRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Public Document.docx", "nt:file", "publicContent", false);
+    node.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startAnonymousSession();
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("publicContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A visitor without an account is answered as not found for a document that
+   * only signed-in users may read, the same answer as for a missing document.
+   */
+  @Test
+  public void testDownloadByIdIsNotFoundForVisitorWhenOnlyUsersMayRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Users Document.docx", "nt:file", "usersContent", false);
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startAnonymousSession();
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(404, response.getStatus());
+    assertEquals("{\"error\":\"Document not found\"}", response.getEntity());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
    * A version the caller can read, of a document the caller cannot read, is
    * answered as not found: reading the live document is the access check of a
    * version download.

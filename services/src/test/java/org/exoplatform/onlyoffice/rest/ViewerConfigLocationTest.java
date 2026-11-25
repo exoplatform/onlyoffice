@@ -163,7 +163,7 @@ class ViewerConfigLocationTest {
     assertNotNull(config.getToken());
     assertEquals(config.getToken(), visitorConfig.getToken());
     assertEquals(config.getBackTo(), visitorConfig.getBackTo());
-    assertNull(visitorConfig.getDownloadUrl());
+    assertEquals("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/file-id", visitorConfig.getDownloadUrl());
     assertEquals(config.getEditorUrl(), visitorConfig.getEditorUrl());
     assertSame(config.getEditorConfig(), visitorConfig.getEditorConfig());
     assertEquals(config.getDocumentserverJsUrl(), visitorConfig.getDocumentserverJsUrl());
@@ -180,7 +180,7 @@ class ViewerConfigLocationTest {
   }
 
   @Test
-  void aVisitorWithoutAccountGetsNoDownloadLink() throws Exception {
+  void aVisitorWithoutAccountGetsTheDownloadLinkNamingTheDocumentById() throws Exception {
     when(request.getRemoteUser()).thenReturn(null);
     Config config = configWithDownloadLink();
     when(editors.createViewer(anyString(), anyString(), anyInt(), any(), anyString(), anyString())).thenReturn(config);
@@ -188,7 +188,8 @@ class ViewerConfigLocationTest {
     Response response = service.viewerConfig(request, "collaboration", "file-id");
 
     Config visitorConfig = (Config) response.getEntity();
-    assertNull(visitorConfig.getDownloadUrl());
+    // the visitor downloads by the document's id, never by a link naming its path
+    assertTrue(visitorConfig.getDownloadUrl().endsWith("/onlyoffice/editor/download/collaboration/file-id"), visitorConfig.getDownloadUrl());
     assertFalse(visitorConfig.toJSON().contains("jcr/repository"), visitorConfig.toJSON());
     // the document server reads the content through the document url, which the copy keeps
     assertEquals(config.getDocument().getUrl(), visitorConfig.getDocument().getUrl());
@@ -290,6 +291,13 @@ class ViewerConfigLocationTest {
 
     assertEquals(500, response.getStatus());
     assertErrorAnswer(response, "Cannot download the document");
+  }
+
+  @Test
+  void theDownloadByIdIsOpenToAVisitorWithoutAnAccount() throws Exception {
+    // its access check is the read of the document with the caller's session, the anonymous one for a visitor
+    assertNull(EditorService.class.getMethod("download", String.class, String.class)
+                                  .getAnnotation(javax.annotation.security.RolesAllowed.class));
   }
 
   @Test
