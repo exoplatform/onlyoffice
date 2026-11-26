@@ -29,7 +29,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -487,6 +489,68 @@ public class OnlyofficeMcpToolTest {
     OfficeDocumentModel shown = tool.convertDocument("doc-1", "odt", null);
     assertEquals("/Users/john/report.odt", shown.getPath());
     assertEquals("src-folder", shown.getParentFolderId());
+  }
+
+  @Test
+  public void generateDocument_intoTheTemplateFolder_givesNoPathNorParentToCallerWhoMayNotBrowseIt() throws Exception {
+    Node template = stubExistingDocument("tpl-1", "contract.docx",
+                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(template, "tpl-folder");
+    stubStorage("tpl-folder", "contract.docx", "gen-id");
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("docx"), eq("result.docx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 4 });
+    when(editorService.canAccessDocumentLocation(template, USER)).thenReturn(false);
+
+    OfficeDocumentModel result = tool.generateDocument("tpl-1", null, null, "{\"{{client}}\":\"ACME\"}");
+
+    assertEquals("gen-id", result.getId());
+    assertEquals("", result.getPath());
+    assertNull(result.getParentFolderId());
+  }
+
+  @Test
+  public void convertDocument_intoTheSourceFolder_namesNeitherTheFolderNorItsOwnerWhenTheStoreRefuses() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))
+                                                                                           .when(documentFileService)
+                                                                                           .importFiles(any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        anyLong());
+    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertFalse(e.getMessage().contains("alice"));
+    assertFalse(e.getMessage().contains("src-folder"));
+    assertTrue(e.getMessage().contains("folder_id"));
+  }
+
+  @Test
+  public void convertDocument_intoTheSourceFolder_storedLater_namesTheDocumentButNotTheFolder() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doNothing().when(tool).waitBeforeNextPoll();
+    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertTrue(e.getMessage().contains("report.odt"));
+    assertFalse(e.getMessage().contains("src-folder"));
   }
 
   @Test

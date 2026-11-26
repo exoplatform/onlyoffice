@@ -142,6 +142,10 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                                                           + "Verify the ONLYOFFICE Document Server is installed and running, "
                                                           + "and that the source format is supported for this conversion.";
 
+  private static final String      HIDDEN_FOLDER_STORE_FAILED_MSG   =
+                                                                    "The document cannot be stored next to its source document; "
+                                                                        + "pass 'folder_id' to choose a folder you may write to.";
+
   private static final int         IMPORT_POLL_MAX_ATTEMPTS = 20;
 
   private static final long        IMPORT_POLL_INTERVAL_MS  = 500L;
@@ -1518,7 +1522,27 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     if (StringUtils.isNotBlank(folderId)) {
       return importContent(folderId, fileName, bytes);
     }
-    return importContent(parentFolderIdOf(source, sourceId), fileName, bytes, canShowLocation(source, sourceId));
+    String sourceFolderId = parentFolderIdOf(source, sourceId);
+    if (canShowLocation(source, sourceId)) {
+      return importContent(sourceFolderId, fileName, bytes, true);
+    }
+    // a refusal or a failure of the store names the folder, its space or its
+    // owner: the caller who may not browse that folder gets none of them
+    OfficeDocumentModel stored;
+    try {
+      stored = importContent(sourceFolderId, fileName, bytes, false);
+    } catch (IllegalAccessException e) {
+      throw new IllegalAccessException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+    } catch (ObjectNotFoundException e) {
+      throw new ObjectNotFoundException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+    } catch (IllegalStateException e) {
+      throw new IllegalStateException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+    }
+    if (stored == null) {
+      throw new IllegalStateException(("The document '%s' was created and is being stored in the background, next to its "
+          + "source document. Search it by name in a few seconds to retrieve it.").formatted(sanitizeFileName(fileName)));
+    }
+    return stored;
   }
 
   private OfficeDocumentModel importContent(String parentFolderId,
@@ -1578,11 +1602,11 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       if (match != null) {
         return match;
       }
-      sleepQuietly(IMPORT_POLL_INTERVAL_MS);
+      waitBeforeNextPoll();
     }
     if (!showLocation) {
-      throw new IllegalStateException(("The document '%s' was created and is being stored in the background, next to its "
-          + "source document. Search it by name in a few seconds to retrieve it.").formatted(fileName));
+      // the caller words the delay without naming the folder
+      return null;
     }
     throw new IllegalStateException(("The document '%s' was created and is being stored in the background. "
         + "Call get_documents_by_folder_id on folder %s in a few seconds to retrieve it.")
@@ -1632,6 +1656,10 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                                    FILE_URL_FORMAT.formatted(fileNode.getId()),
                                    null,
                                    fileNode.getMimeType());
+  }
+
+  protected void waitBeforeNextPoll() {
+    sleepQuietly(IMPORT_POLL_INTERVAL_MS);
   }
 
   protected String materializeUpload(byte[] zipBytes, String zipName) {
