@@ -468,6 +468,40 @@ public class OnlyofficeMcpToolTest {
     assertTrue(e.getMessage().contains("Document Server"));
   }
 
+  @Test
+  public void convertDocument_intoTheSourceFolder_givesNoPathNorParentToCallerWhoMayNotBrowseIt() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+    OfficeDocumentModel hidden = tool.convertDocument("doc-1", "odt", null);
+    assertEquals("odt-id", hidden.getId());
+    assertEquals("", hidden.getPath());
+    assertNull(hidden.getParentFolderId());
+
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(true);
+    OfficeDocumentModel shown = tool.convertDocument("doc-1", "odt", null);
+    assertEquals("/Users/john/report.odt", shown.getPath());
+    assertEquals("src-folder", shown.getParentFolderId());
+  }
+
+  @Test
+  public void exportDocumentAsPdf_intoAGivenFolder_givesItsLocationWithoutCheckingTheSourceFolder() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.convertNodeContentToPdf(node, USER)).thenReturn(new byte[] { 9 });
+    stubStorage("target-folder", "Quarter.pdf", "pdf-doc-id");
+
+    OfficeDocumentModel result = tool.exportDocumentAsPdf("doc-1", "target-folder");
+
+    assertEquals("target-folder", result.getParentFolderId());
+    verify(editorService, never()).canAccessDocumentLocation(any(), anyString());
+  }
+
   // ---------------------------------------------------------------------------
   // export_document_as_pdf
   // ---------------------------------------------------------------------------

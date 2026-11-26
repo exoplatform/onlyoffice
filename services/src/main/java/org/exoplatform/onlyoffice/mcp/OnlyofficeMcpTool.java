@@ -586,8 +586,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
       String baseName = StringUtils.isNotBlank(name) ? name : stripExtension(nodeTitleOrName(template));
-      String targetFolder = StringUtils.isNotBlank(folderId) ? folderId : parentFolderIdOf(template, templateDocumentId);
-      return importContent(targetFolder, appendExtension(baseName, "docx"), out);
+      return importNextToSource(template, templateDocumentId, folderId, appendExtension(baseName, "docx"), out);
     } finally {
       userSession.close();
     }
@@ -621,12 +620,11 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       Node node = resolveNode(userSession.session(), documentId);
       String baseName = stripExtension(nodeTitleOrName(node));
       String originalType = extensionOf(nodeTitleOrName(node));
-      String targetFolderId = StringUtils.isNotBlank(folderId) ? folderId : parentFolderIdOf(node, documentId);
       byte[] converted = onlyofficeEditorService.convertNodeContent(node, target, originalType, getCurrentUserName());
       if (converted == null || converted.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
-      return importContent(targetFolderId, baseName + "." + target, converted);
+      return importNextToSource(node, documentId, folderId, baseName + "." + target, converted);
     } finally {
       userSession.close();
     }
@@ -653,7 +651,6 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     try {
       Node node = resolveNode(userSession.session(), documentId);
       String baseName = stripExtension(nodeTitleOrName(node));
-      String targetFolderId = StringUtils.isNotBlank(parentFolderId) ? parentFolderId : parentFolderIdOf(node, documentId);
       byte[] pdf;
       try {
         pdf = onlyofficeEditorService.convertNodeContentToPdf(node, getCurrentUserName());
@@ -663,7 +660,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       if (pdf == null || pdf.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
-      return importContent(targetFolderId, baseName + ".pdf", pdf);
+      return importNextToSource(node, documentId, parentFolderId, baseName + ".pdf", pdf);
     } finally {
       userSession.close();
     }
@@ -1507,9 +1504,33 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
   // Storage (Documents import path, reused from the Documents add-on)
   // ---------------------------------------------------------------------------
 
+  /**
+   * Stores a produced document in the given folder or, when none is given, in
+   * the folder of its source document. A caller who may not browse the source
+   * folder gets the stored document without its path and parent folder id, as
+   * for the source document itself.
+   */
+  private OfficeDocumentModel importNextToSource(Node source,
+                                                 String sourceId,
+                                                 String folderId,
+                                                 String fileName,
+                                                 byte[] bytes) throws IllegalAccessException, ObjectNotFoundException {
+    if (StringUtils.isNotBlank(folderId)) {
+      return importContent(folderId, fileName, bytes);
+    }
+    return importContent(parentFolderIdOf(source, sourceId), fileName, bytes, canShowLocation(source, sourceId));
+  }
+
   private OfficeDocumentModel importContent(String parentFolderId,
                                             String fileName,
                                             byte[] bytes) throws IllegalAccessException, ObjectNotFoundException {
+    return importContent(parentFolderId, fileName, bytes, true);
+  }
+
+  private OfficeDocumentModel importContent(String parentFolderId,
+                                            String fileName,
+                                            byte[] bytes,
+                                            boolean showLocation) throws IllegalAccessException, ObjectNotFoundException {
     if (bytes == null || bytes.length == 0) {
       throw new IllegalArgumentException("The produced document is empty; there is nothing to store.");
     }
@@ -1544,19 +1565,24 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         releaseUpload(uploadId);
       }
     }
-    return findImportedDocument(parentFolderId, entryName, beforeFileIds);
+    return findImportedDocument(parentFolderId, entryName, beforeFileIds, showLocation);
   }
 
   private OfficeDocumentModel findImportedDocument(String parentFolderId,
                                                    String fileName,
-                                                   Set<String> beforeFileIds) throws ObjectNotFoundException,
+                                                   Set<String> beforeFileIds,
+                                                   boolean showLocation) throws ObjectNotFoundException,
                                                                               IllegalAccessException {
     for (int attempt = 0; attempt < IMPORT_POLL_MAX_ATTEMPTS; attempt++) {
-      OfficeDocumentModel match = resolveAddedChildFile(parentFolderId, beforeFileIds);
+      OfficeDocumentModel match = resolveAddedChildFile(parentFolderId, beforeFileIds, showLocation);
       if (match != null) {
         return match;
       }
       sleepQuietly(IMPORT_POLL_INTERVAL_MS);
+    }
+    if (!showLocation) {
+      throw new IllegalStateException(("The document '%s' was created and is being stored in the background, next to its "
+          + "source document. Search it by name in a few seconds to retrieve it.").formatted(fileName));
     }
     throw new IllegalStateException(("The document '%s' was created and is being stored in the background. "
         + "Call get_documents_by_folder_id on folder %s in a few seconds to retrieve it.")
@@ -1573,7 +1599,8 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
   }
 
   private OfficeDocumentModel resolveAddedChildFile(String folderId,
-                                                    Set<String> beforeFileIds) throws ObjectNotFoundException,
+                                                    Set<String> beforeFileIds,
+                                                    boolean showLocation) throws ObjectNotFoundException,
                                                                                IllegalAccessException {
     DocumentFolderFilter filter = new DocumentFolderFilter(folderId, null, null, null);
     List<AbstractNode> children = documentFileService.getFolderChildNodes(filter,
@@ -1585,7 +1612,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                    .map(FileNode.class::cast)
                    .filter(file -> !beforeFileIds.contains(file.getId()))
                    .reduce((first, second) -> second)
-                   .map(this::toModel)
+                   .map(file -> showLocation ? toModel(file) : toModelWithoutLocation(file))
                    .orElse(null);
   }
 
@@ -1595,6 +1622,15 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                                    fileNode.getPath(),
                                    FILE_URL_FORMAT.formatted(fileNode.getId()),
                                    fileNode.getParentFolderId(),
+                                   fileNode.getMimeType());
+  }
+
+  private OfficeDocumentModel toModelWithoutLocation(FileNode fileNode) {
+    return new OfficeDocumentModel(fileNode.getId(),
+                                   fileNode.getName(),
+                                   "",
+                                   FILE_URL_FORMAT.formatted(fileNode.getId()),
+                                   null,
                                    fileNode.getMimeType());
   }
 
