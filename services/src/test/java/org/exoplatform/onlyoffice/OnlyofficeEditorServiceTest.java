@@ -3550,7 +3550,7 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     node.remove();
   }
 
-    /**
+  /**
    * The editor configuration of a user who is not a member of the space of a
    * document names neither its folder nor its space: its drive is empty, while
    * the configuration of a member names both.
@@ -3583,7 +3583,7 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     }
   }
 
-/**
+  /**
    * The display path of a document of a space names its folder and its space
    * to a member of the space, and neither to a user who is not a member.
    */

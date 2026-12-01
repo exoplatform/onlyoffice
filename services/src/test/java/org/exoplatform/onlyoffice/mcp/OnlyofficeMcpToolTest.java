@@ -571,6 +571,32 @@ public class OnlyofficeMcpToolTest {
   // ---------------------------------------------------------------------------
 
   @Test
+  public void exportDocumentAsPdf_intoTheSourceFolder_pointsToItsOwnFolderParameterWhenTheStoreRefuses() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))
+                                                                                           .when(documentFileService)
+                                                                                           .importFiles(any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        anyLong());
+    when(editorService.convertNodeContentToPdf(node, USER)).thenReturn(new byte[] { 9 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.exportDocumentAsPdf("doc-1", null));
+
+    assertFalse(e.getMessage().contains("src-folder"));
+    assertTrue(e.getMessage().contains("'parent_folder_id'"));
+  }
+
+  @Test
   public void exportDocumentAsPdf_happyPath_storesPdf() throws Exception {
     Node node = stubExistingDocument("doc-1", "Quarter.docx",
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");

@@ -144,7 +144,13 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
 
   private static final String      HIDDEN_FOLDER_STORE_FAILED_MSG   =
                                                                     "The document cannot be stored next to its source document; "
-                                                                        + "pass 'folder_id' to choose a folder you may write to.";
+                                                                        + "pass '%s' to choose a folder you may write to.";
+
+  /** The parameter that names the result's folder in generate_document and convert_document. */
+  private static final String      FOLDER_ID_PARAMETER              = "folder_id";
+
+  /** The parameter that names the result's folder in export_document_as_pdf. */
+  private static final String      PARENT_FOLDER_ID_PARAMETER       = "parent_folder_id";
 
   private static final int         IMPORT_POLL_MAX_ATTEMPTS = 20;
 
@@ -590,7 +596,12 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
       String baseName = StringUtils.isNotBlank(name) ? name : stripExtension(nodeTitleOrName(template));
-      return importNextToSource(template, templateDocumentId, folderId, appendExtension(baseName, "docx"), out);
+      return importNextToSource(template,
+                                templateDocumentId,
+                                folderId,
+                                FOLDER_ID_PARAMETER,
+                                appendExtension(baseName, "docx"),
+                                out);
     } finally {
       userSession.close();
     }
@@ -628,7 +639,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       if (converted == null || converted.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
-      return importNextToSource(node, documentId, folderId, baseName + "." + target, converted);
+      return importNextToSource(node, documentId, folderId, FOLDER_ID_PARAMETER, baseName + "." + target, converted);
     } finally {
       userSession.close();
     }
@@ -664,7 +675,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       if (pdf == null || pdf.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
       }
-      return importNextToSource(node, documentId, parentFolderId, baseName + ".pdf", pdf);
+      return importNextToSource(node, documentId, parentFolderId, PARENT_FOLDER_ID_PARAMETER, baseName + ".pdf", pdf);
     } finally {
       userSession.close();
     }
@@ -1446,7 +1457,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     }
   }
 
-  private String parentFolderIdOf(Node node, String documentId) {
+  private String parentFolderIdOf(Node node, String documentId, String folderParameter) {
     try {
       Node parent = node.getParent();
       if (parent.isNodeType("mix:referenceable")) {
@@ -1455,8 +1466,8 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     } catch (RepositoryException e) {
       LOG.debug("Could not resolve the parent folder of node {}", documentId, e);
     }
-    throw new IllegalArgumentException(("Could not determine the source folder of document %s; pass 'folder_id' "
-        + "explicitly to choose where the result is stored.").formatted(documentId));
+    throw new IllegalArgumentException(("Could not determine the source folder of document %s; pass '%s' "
+        + "explicitly to choose where the result is stored.").formatted(documentId, folderParameter));
   }
 
   /**
@@ -1517,12 +1528,13 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
   private OfficeDocumentModel importNextToSource(Node source,
                                                  String sourceId,
                                                  String folderId,
+                                                 String folderParameter,
                                                  String fileName,
                                                  byte[] bytes) throws IllegalAccessException, ObjectNotFoundException {
     if (StringUtils.isNotBlank(folderId)) {
       return importContent(folderId, fileName, bytes);
     }
-    String sourceFolderId = parentFolderIdOf(source, sourceId);
+    String sourceFolderId = parentFolderIdOf(source, sourceId, folderParameter);
     if (canShowLocation(source, sourceId)) {
       return importContent(sourceFolderId, fileName, bytes, true);
     }
@@ -1532,11 +1544,11 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     try {
       stored = importContent(sourceFolderId, fileName, bytes, false);
     } catch (IllegalAccessException e) {
-      throw new IllegalAccessException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+      throw new IllegalAccessException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
     } catch (ObjectNotFoundException e) {
-      throw new ObjectNotFoundException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+      throw new ObjectNotFoundException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
     } catch (IllegalStateException e) {
-      throw new IllegalStateException(HIDDEN_FOLDER_STORE_FAILED_MSG);
+      throw new IllegalStateException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
     }
     if (stored == null) {
       throw new IllegalStateException(("The document '%s' was created and is being stored in the background, next to its "
