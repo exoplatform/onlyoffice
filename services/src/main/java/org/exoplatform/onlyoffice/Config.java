@@ -1734,14 +1734,33 @@ public class Config implements Externalizable {
    * @return {@link Config} a copy that does not reveal the parent folder
    */
   public Config withoutFolder(String documentserverSecret, String displayPath) {
+    return withoutFolder(documentserverSecret, displayPath, null);
+  }
+
+  /**
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document, and whose display path and drive are the
+   * given ones, computed for the user it is given to (so they name no folder,
+   * space or group the user cannot browse). The token is signed again over the
+   * changed document when a secret is given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @param displayPath the display path of the user, <code>null</code> to keep
+   *          the one of this configuration
+   * @param drive the drive of the user, empty when the user is not told the
+   *          drive, <code>null</code> to keep the one of this configuration
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret, String displayPath, String drive) {
     EditorPage page = editorPage;
-    if (editorPage != null && displayPath != null) {
+    if (editorPage != null && (displayPath != null || drive != null)) {
       page = new EditorPage(editorPage.getComment(),
                             editorPage.getRenameAllowed(),
-                            displayPath,
+                            displayPath != null ? displayPath : editorPage.getDisplayPath(),
                             editorPage.getLastModifier(),
                             editorPage.getLastModified(),
-                            editorPage.getDrive());
+                            drive != null ? drive : editorPage.getDrive());
     }
     Document hiddenDocument = document.withoutFolder();
     Config config = new Config(documentserverUrl,

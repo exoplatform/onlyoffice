@@ -871,8 +871,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     if (!canAccessDocumentLocation(node, userId)) {
       // the cached configuration is shared by the co-editors: the user gets a
       // copy that does not name the parent folder, signed again, and the
-      // display path computed for this user
-      return config.withoutFolder(documentserverSecret, getDisplayPath(node, userId));
+      // display path computed for this user; outside the personal drives, the
+      // copy names no drive either, as the drive is a space or a group
+      String drive = node.getPath().startsWith(usersPath) ? null : "";
+      return config.withoutFolder(documentserverSecret, getDisplayPath(node, userId), drive);
     }
     return config;
   }
@@ -3830,7 +3832,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
         }
       }
       if (!node.getPath().startsWith(usersPath) && !canAccessDocumentLocation(node, userId)) {
-        // a user who cannot browse the folder is not told its name
+        // a user who cannot browse the folder is told neither its name nor the
+        // space or group whose drive holds it
+        drive = "";
         parentFolder = HIDDEN_FOLDER;
       }
       return drive + ":" + parentFolder + "/" + title;

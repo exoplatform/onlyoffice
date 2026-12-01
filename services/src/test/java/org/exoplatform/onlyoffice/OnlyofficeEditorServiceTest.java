@@ -3544,13 +3544,48 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     assertEquals("...", other.getDocument().getInfo().getFolder());
     assertTrue(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Received"));
     assertFalse(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Folder"));
+    // a personal drive names no space or group: the drive is kept
+    assertEquals("nodeDrive", other.getEditorPage().getDrive());
     link.remove();
     node.remove();
   }
 
-  /**
-   * The display path of a document of a space names its folder to a member of
-   * the space, and not to a user who is not a member.
+    /**
+   * The editor configuration of a user who is not a member of the space of a
+   * document names neither its folder nor its space: its drive is empty, while
+   * the configuration of a member names both.
+   */
+  @Test
+  public void testCreateEditorGivesNoSpaceToUserOutsideTheSpace() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Team Document.docx");
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      Config member = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // When
+      Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // Then
+      assertEquals("", other.getEditorPage().getDrive());
+      assertEquals(":.../Team Document.docx", other.getEditorPage().getDisplayPath());
+      // the test container names the drive of every node "nodeDrive"
+      assertEquals("nodeDrive", member.getEditorPage().getDrive());
+      assertEquals("nodeDrive:Folder/Team Document.docx", member.getEditorPage().getDisplayPath());
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+/**
+   * The display path of a document of a space names its folder and its space
+   * to a member of the space, and neither to a user who is not a member.
    */
   @Test
   public void testDisplayPathOfSpaceDocumentNamesFolderOnlyToMember() throws Exception {
@@ -3569,8 +3604,9 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
       String forOther = onlyofficeEditorService.getDisplayPath(node, USER_USERNAME);
 
       // Then
-      assertTrue(forMember, forMember.endsWith(":Folder/Space Document.docx"));
-      assertTrue(forOther, forOther.endsWith(":.../Space Document.docx"));
+      // the test container names the drive of every node "nodeDrive"
+      assertEquals("nodeDrive:Folder/Space Document.docx", forMember);
+      assertEquals(":.../Space Document.docx", forOther);
     } finally {
       setSpaceService(initialSpaceService);
       node.remove();

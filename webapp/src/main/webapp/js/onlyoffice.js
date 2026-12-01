@@ -1159,7 +1159,14 @@
       // the folder breadcrumb of a space document is built from its path; the one of a personal drive comes from the
       // display path, which the server gives for the user (the own folder of a shared document included)
       var showFolder = true;
-      if (drive.startsWith('spaces/')) {
+      if (!drive) {
+        // a user who cannot browse the folder of a space or group document is told neither the folder nor the drive
+        showFolder = false;
+        var folders = config.editorPage.displayPath.split(':')[1].split('/');
+        var title = folders.pop();
+        var pathFolders = [];
+        $bar.find(".spaceAvatar").hide();
+      } else if (drive.startsWith('spaces/')) {
         showFolder = hasLocation;
         var folders = config.editorPage.displayPath.split(':')[1].split('/');
         var title = folders.pop();

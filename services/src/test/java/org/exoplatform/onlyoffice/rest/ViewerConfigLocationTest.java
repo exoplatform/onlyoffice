@@ -395,6 +395,29 @@ class ViewerConfigLocationTest {
   }
 
   @Test
+  void theDriveGivenForTheUserReplacesTheOneOfTheSharedConfiguration() {
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
+                          .key("document-key")
+                          .title("report.docx")
+                          .fileType("docx")
+                          .mode(OnlyofficeEditorService.EDIT_MODE)
+                          .displayPath("spaces/My Space:Folder/report.docx")
+                          .drive("spaces/my_space")
+                          .folder("Folder")
+                          .canAccessDocumentLocation(false)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+
+    Config hidden = config.withoutFolder(null, ":.../report.docx", "");
+
+    assertEquals("", hidden.getEditorPage().getDrive());
+    assertEquals(":.../report.docx", hidden.getEditorPage().getDisplayPath());
+    // the shared configuration is left as it is
+    assertEquals("spaces/my_space", config.getEditorPage().getDrive());
+    assertEquals("spaces/My Space:Folder/report.docx", config.getEditorPage().getDisplayPath());
+  }
+
+  @Test
   void anEditorConfigurationOfAUserWhoCanBrowseTheFolderIsKept() {
     Config config = config();
 
