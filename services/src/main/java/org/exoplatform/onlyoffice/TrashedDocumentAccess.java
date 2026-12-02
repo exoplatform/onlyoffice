@@ -67,14 +67,42 @@ public final class TrashedDocumentAccess {
     return isInTrashOrUnresolved(trashService, node) && !administrator;
   }
 
+  /**
+   * @param node a node
+   * @return true when the node is a version of a document (a frozen node)
+   * @throws RepositoryException when the node type cannot be read
+   */
+  static boolean isVersion(Node node) throws RepositoryException {
+    return node.isNodeType(NT_FROZEN_NODE);
+  }
+
+  /**
+   * @param version a version of a document (a frozen node)
+   * @return the id of the document the version versions
+   * @throws RepositoryException when the version holds no document id
+   */
+  static String versionedId(Node version) throws RepositoryException {
+    return version.getProperty(JCR_FROZEN_UUID).getString();
+  }
+
+  /**
+   * @param version a version of a document (a frozen node)
+   * @return the document the version versions, read in the session of the
+   *         version
+   * @throws RepositoryException when that document cannot be found or read
+   */
+  static Node versionedNode(Node version) throws RepositoryException {
+    return version.getSession().getNodeByUUID(versionedId(version));
+  }
+
   private static boolean isInTrashOrUnresolved(TrashService trashService, Node node) {
     try {
-      if (!node.isNodeType(NT_FROZEN_NODE)) {
+      if (!isVersion(node)) {
         return trashService.isInTrash(node);
       }
       Node versioned;
       try {
-        versioned = node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString());
+        versioned = versionedNode(node);
       } catch (RepositoryException e) {
         // the node the version belongs to cannot be found or read: the version is given to an administrator only
         LOG.debug("The node a version belongs to cannot be found, the version is not given", e);
