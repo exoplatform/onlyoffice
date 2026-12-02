@@ -411,13 +411,13 @@ public class EditorService implements ResourceContainer {
     } catch (DocumentNotFoundException | AccessDeniedException e) {
       LOG.debug("No viewer config for fileId: {}, workspace: {}", fileId, workspace, e);
       return Response.status(Status.NOT_FOUND)
-                     .entity("{\"error\":\"" + DOCUMENT_NOT_FOUND + "\"}")
+                     .entity(errorEntity(DOCUMENT_NOT_FOUND))
                      .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
                      .build();
     } catch (OnlyofficeEditorException | RepositoryException e) {
       LOG.error("Cannot create viewer config for fileId: " + fileId + ", workspace: " + workspace, e);
       return Response.status(HTTPStatus.INTERNAL_ERROR)
-                     .entity("{\"error\":\"" + e.getMessage() + "\"}")
+                     .entity(errorEntity(e.getMessage()))
                      .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
                      .build();
     }
@@ -770,6 +770,16 @@ public class EditorService implements ResourceContainer {
       return true;
     }
     return false;
+  }
+
+  /**
+   * The JSON body of an answer that carries an error.
+   *
+   * @param error the error
+   * @return the error, as the body {"error":"<error>"}
+   */
+  private static String errorEntity(String error) {
+    return "{\"error\":\"" + error + "\"}";
   }
 
 }
