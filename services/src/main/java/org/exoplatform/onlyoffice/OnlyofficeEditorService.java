@@ -530,9 +530,10 @@ public interface OnlyofficeEditorService {
 
   /**
    * Tells whether the user may be shown the location of the document: the
-   * document is in the user's own personal drive, or in a space the user is a
-   * member of. A read right on the document itself (a direct share, a public
-   * document) does not give its location.
+   * document is in the user's own personal drive, in a space the user is a
+   * member of, or in the drive of a group the user is a member of. A read right
+   * on the document itself (a direct share, a public document) does not give
+   * its location.
    *
    * @param node the document node
    * @param userId the user name, null for a visitor without an account

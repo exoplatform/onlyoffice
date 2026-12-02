@@ -2,7 +2,9 @@ package org.exoplatform.onlyoffice;
 
 import static org.mockito.ArgumentMatchers.any;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
@@ -3423,6 +3425,27 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A document under folders of a group drive, one of them named Documents, is
+   * in the drive of the group whose node holds the first Documents folder: a
+   * member of that group is given its location.
+   */
+  @Test
+  public void testDocumentLocationOfGroupDriveIsTheDriveOfTheFirstDocumentsFolder() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/platform/users/Documents/team/Documents", "Nested Document.docx");
+
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+      // Then
+      assertTrue(canAccessAsMember);
+    } finally {
+      node.remove();
+    }
+  }
+
+  /**
    * A user who can read a document downloads its content by the id of the
    * document.
    */
@@ -3625,6 +3648,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
       assertTrue(sharedConfig.isSharedWithUser());
       // the editor page receives the copy made for a reader without location
       assertTrue(Config.forEditor(sharedConfig).isSharedWithUser());
+      // the page reads the flag from the configuration it is given
+      assertTrue(Config.forEditor(sharedConfig).toJSON().contains("\"sharedWithUser\":true"));
       assertFalse(notSharedConfig.getEditorConfig().isCanAccessDocumentLocation());
       assertFalse(notSharedConfig.isSharedWithUser());
       assertFalse(Config.forEditor(notSharedConfig).isSharedWithUser());
@@ -3660,6 +3685,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
       assertTrue(sharedConfig.isSharedWithUser());
       // the viewer page receives the copy made for a reader without location
       assertTrue(Config.forViewer(sharedConfig, USER_USERNAME).isSharedWithUser());
+      // the page reads the flag from the configuration it is given
+      assertTrue(Config.forViewer(sharedConfig, USER_USERNAME).toJSON().contains("\"sharedWithUser\":true"));
       assertFalse(publicConfig.getEditorConfig().isCanAccessDocumentLocation());
       assertFalse(publicConfig.isSharedWithUser());
       assertFalse(Config.forViewer(publicConfig, USER_USERNAME).isSharedWithUser());
@@ -3696,6 +3723,12 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
       // the test container names the drive of every node "nodeDrive"
       assertEquals("nodeDrive", member.getEditorPage().getDrive());
       assertEquals("nodeDrive:Folder/Team Document.docx", member.getEditorPage().getDisplayPath());
+      // the token the page holds is signed again over the document it is given: it names no folder either
+      assertNotNull(other.getToken());
+      assertTrue(tokenPayload(member.getToken()).contains("Folder"));
+      String otherPayload = tokenPayload(other.getToken());
+      assertFalse(otherPayload, otherPayload.contains("Folder"));
+      assertTrue(otherPayload, otherPayload.contains("..."));
     } finally {
       setSpaceService(initialSpaceService);
       node.remove();
@@ -3823,6 +3856,10 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
                  response.getMetadata().getFirst("Content-Disposition"));
     startSessionAs("root");
     node.remove();
+  }
+
+  private static String tokenPayload(String token) {
+    return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
   }
 
   private NodeImpl documentIn(String folderPath, String title) throws Exception {

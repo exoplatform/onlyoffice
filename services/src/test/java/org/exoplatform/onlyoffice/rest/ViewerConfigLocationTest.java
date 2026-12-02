@@ -219,7 +219,8 @@ class ViewerConfigLocationTest {
     Config readerConfig = (Config) response.getEntity();
     assertNull(readerConfig.getPath());
     assertNull(readerConfig.getExplorerUrl());
-    String json = readerConfig.toJSON();
+    // the token is signed by the editor service over the document it gives: only the fields the page reads are checked here
+    String json = readerConfig.toJSON().replace(readerConfig.getToken(), "");
     assertFalse(json.contains("Folder"), json);
     assertEquals("file-id", readerConfig.getDocId());
     assertEquals("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/file-id", readerConfig.getDownloadUrl());
@@ -359,7 +360,11 @@ class ViewerConfigLocationTest {
 
     assertNull(editorConfig.getPath());
     assertNull(editorConfig.getExplorerUrl());
-    assertFalse(editorConfig.toJSON().contains("Folder"), editorConfig.toJSON());
+    // the token is signed again over the hidden document by the editor service
+    // (OnlyofficeEditorServiceTest#testCreateEditorGivesNoSpaceToUserOutsideTheSpace): only the fields the page reads
+    // are checked here
+    String json = editorConfig.toJSON().replace(editorConfig.getToken(), "");
+    assertFalse(json.contains("Folder"), json);
     assertEquals("spaces/My Space:.../report.docx", editorConfig.getEditorPage().getDisplayPath());
     assertEquals("...", editorConfig.getDocument().getInfo().getFolder());
     assertEquals(PATH, config.getPath());

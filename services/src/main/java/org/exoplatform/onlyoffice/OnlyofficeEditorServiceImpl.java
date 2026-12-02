@@ -128,8 +128,8 @@ import org.exoplatform.services.cms.lock.LockService;
 import org.exoplatform.services.cms.mimetype.DMSMimeTypeResolver;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.access.PermissionType;
-import org.exoplatform.services.jcr.core.ExtendedSession;
 import org.exoplatform.services.jcr.core.ExtendedNode;
+import org.exoplatform.services.jcr.core.ExtendedSession;
 import org.exoplatform.services.jcr.core.nodetype.ExtendedNodeTypeManager;
 import org.exoplatform.services.jcr.core.nodetype.NodeTypeDataManager;
 import org.exoplatform.services.jcr.ext.ActivityTypeUtils;
@@ -1651,7 +1651,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
 
   /**
    * Gives the id of the group whose drive holds the path: a group drive is the
-   * {@code Documents} folder of the group's node under the groups root.
+   * {@code Documents} folder of the group's node under the groups root. The
+   * drive is the one of the first {@code Documents} folder, so that a folder of
+   * that drive named {@code Documents} keeps the drive's group.
    *
    * @param path the path of a node under the groups root
    * @return the group id, or null when the path is not in a group drive
