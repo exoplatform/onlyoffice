@@ -3373,6 +3373,56 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A member of a group is given the location of a document in the group's
+   * drive, and a user who is not a member is not, whatever right the document
+   * grants to the user.
+   */
+  @Test
+  public void testDocumentLocationGivenOnlyToMemberOfGroupDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/platform/users/Documents/Folder", "Group Document.docx");
+    node.setPermissions(Map.of("outsider", new String[] { PermissionType.READ }));
+    node.save();
+
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+      boolean canAccessAsOther = onlyofficeEditorService.canAccessDocumentLocation(node, "outsider");
+
+      // Then
+      assertTrue(canAccessAsMember);
+      assertFalse(canAccessAsOther);
+    } finally {
+      node.remove();
+    }
+  }
+
+  /**
+   * The member of a group is not given the location of a document of another
+   * group's drive, nor of a document of the group's node that is outside its
+   * drive.
+   */
+  @Test
+  public void testDocumentLocationNotGivenOutsideOwnGroupDrive() throws Exception {
+    // Given
+    NodeImpl otherGroupDocument = documentIn("/Groups/platform/administrators/Documents", "Admin Document.docx");
+    NodeImpl outsideDriveDocument = documentIn("/Groups/platform/users/ApplicationData", "Data Document.docx");
+
+    try {
+      // When
+      boolean canAccessOtherGroup = onlyofficeEditorService.canAccessDocumentLocation(otherGroupDocument, USER_USERNAME);
+      boolean canAccessOutsideDrive = onlyofficeEditorService.canAccessDocumentLocation(outsideDriveDocument, USER_USERNAME);
+
+      // Then
+      assertFalse(canAccessOtherGroup);
+      assertFalse(canAccessOutsideDrive);
+    } finally {
+      otherGroupDocument.remove();
+      outsideDriveDocument.remove();
+    }
+  }
+
+  /**
    * A user who can read a document downloads its content by the id of the
    * document.
    */

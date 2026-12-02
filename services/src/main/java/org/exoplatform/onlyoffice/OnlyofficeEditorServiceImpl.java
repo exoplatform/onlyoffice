@@ -1602,9 +1602,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
 
   /**
    * Tells whether the user may be shown the location of the document: the
-   * document is in the user's own personal drive, or in a space the user is a
-   * member of. A read right on the document itself (a direct share, a public
-   * document) does not give its location.
+   * document is in the user's own personal drive, in a space the user is a
+   * member of, or in the drive of a group the user is a member of. A read right
+   * on the document itself (a direct share, a public document) does not give
+   * its location.
    *
    * @param node the document node
    * @param userId the user name, null for a visitor without an account
@@ -1631,6 +1632,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     }
     if (path.startsWith(groupsPath)) {
       String spaceName = extractSpacePrettyName(path);
+      if (spaceName == null) {
+        String groupId = extractGroupDriveId(path);
+        return groupId != null && isGroupMember(userId, groupId);
+      }
       Space space = spaceService.getSpaceByPrettyName(spaceName);
       if (space == null && spaceName != null) {
         space = spaceService.getSpaceByGroupId("/spaces/" + spaceName);
@@ -1638,6 +1643,32 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       return space != null && spaceService.isMember(space, userId);
     }
     return false;
+  }
+
+  /**
+   * Gives the id of the group whose drive holds the path: a group drive is the
+   * {@code Documents} folder of the group's node under the groups root.
+   *
+   * @param path the path of a node under the groups root
+   * @return the group id, or null when the path is not in a group drive
+   */
+  private String extractGroupDriveId(String path) {
+    String[] parts = path.substring(groupsPath.length()).split("/");
+    for (int i = 2; i < parts.length; i++) {
+      if ("Documents".equals(parts[i])) {
+        return "/" + String.join("/", Arrays.copyOfRange(parts, 1, i));
+      }
+    }
+    return null;
+  }
+
+  private boolean isGroupMember(String userId, String groupId) {
+    try {
+      return !organization.getMembershipHandler().findMembershipsByUserAndGroup(userId, groupId).isEmpty();
+    } catch (Exception e) {
+      LOG.warn("Cannot read the memberships of user {} in group {}", userId, groupId, e);
+      return false;
+    }
   }
 
   private <T> List<T> getPages(List<T> c, Integer pageSize, int nb) {
