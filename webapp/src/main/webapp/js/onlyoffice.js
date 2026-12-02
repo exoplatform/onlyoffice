@@ -592,7 +592,10 @@
      */
       var getBackUrl = function(config) {
       if (config.editorConfig && !config.editorConfig.canAccessDocumentLocation) {
-        const url = new URL(window.location.origin + eXo.env.portal.context + "/" + eXo.env.portal.portalName + "/restricted-drive");
+        // a reader who cannot browse the folder goes back to their Shared folder
+        // when the document is shared with them, else to the restricted page
+        const page = config.sharedWithUser ? "/documents/Private/Documents/Shared?view=folder" : "/restricted-drive";
+        const url = new URL(window.location.origin + eXo.env.portal.context + "/" + eXo.env.portal.portalName + page);
         return url.toString();
       }
       if(!config.backTo){

@@ -129,6 +129,7 @@ import org.exoplatform.services.cms.mimetype.DMSMimeTypeResolver;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.access.PermissionType;
 import org.exoplatform.services.jcr.core.ExtendedSession;
+import org.exoplatform.services.jcr.core.ExtendedNode;
 import org.exoplatform.services.jcr.core.nodetype.ExtendedNodeTypeManager;
 import org.exoplatform.services.jcr.core.nodetype.NodeTypeDataManager;
 import org.exoplatform.services.jcr.ext.ActivityTypeUtils;
@@ -874,7 +875,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // display path computed for this user; outside the personal drives, the
       // copy names no drive either, as the drive is a space or a group
       String drive = node.getPath().startsWith(usersPath) ? null : "";
-      return config.withoutFolder(documentserverSecret, getDisplayPath(node, userId), drive);
+      Config userConfig = config.withoutFolder(documentserverSecret, getDisplayPath(node, userId), drive);
+      userConfig.setSharedWithUser(isSharedWithUser(node, userId));
+      return userConfig;
     }
     return config;
   }
@@ -972,6 +975,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       builder.setAllowEdition(false);
     }
     builder.canAccessDocumentLocation(canAccessDocumentLocation(node, userId));
+    builder.sharedWithUser(isSharedWithUser(node, userId));
 
     Config config = builder.build();
     // Create users' config map and add first user
@@ -1669,6 +1673,30 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       LOG.warn("Cannot read the memberships of user {} in group {}", userId, groupId, e);
       return false;
     }
+  }
+
+  /**
+   * Tells whether the document is shared with the user by name: a share from
+   * Documents gives the user a permission entry of their own on the document,
+   * with a link to it in their Shared folder.
+   *
+   * @param node the document node, or one of its versions
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the document carries a permission entry for the user
+   * @throws RepositoryException when the permissions cannot be read
+   */
+  private boolean isSharedWithUser(Node node, String userId) throws RepositoryException {
+    if (userId == null) {
+      return false;
+    }
+    if (node.isNodeType("nt:frozenNode")) {
+      try {
+        node = node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString());
+      } catch (ItemNotFoundException | AccessDeniedException e) {
+        return false;
+      }
+    }
+    return node instanceof ExtendedNode extendedNode && !extendedNode.getACL().getPermissions(userId).isEmpty();
   }
 
   private <T> List<T> getPages(List<T> c, Integer pageSize, int nb) {

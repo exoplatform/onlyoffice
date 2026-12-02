@@ -3601,6 +3601,75 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * The editor configuration of a user who cannot browse the folder of a
+   * document shared with them by name sends them back to their Shared folder;
+   * without such a share, it does not.
+   */
+  @Test
+  public void testCreateEditorSendsBackToSharedFolderOnlyUserTheDocumentIsSharedWith() throws Exception {
+    // Given
+    NodeImpl shared = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Shared Back Document.docx");
+    shared.setPermissions(Map.of(USER_USERNAME, PermissionType.ALL, "root", PermissionType.ALL));
+    shared.save();
+    NodeImpl notShared = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Not Shared Document.docx");
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, shared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, notShared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    try {
+      // When
+      Config sharedConfig = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, shared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+      Config notSharedConfig = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, notShared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // Then
+      assertFalse(sharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertTrue(sharedConfig.isSharedWithUser());
+      // the editor page receives the copy made for a reader without location
+      assertTrue(Config.forEditor(sharedConfig).isSharedWithUser());
+      assertFalse(notSharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertFalse(notSharedConfig.isSharedWithUser());
+      assertFalse(Config.forEditor(notSharedConfig).isSharedWithUser());
+    } finally {
+      shared.remove();
+      notShared.remove();
+    }
+  }
+
+  /**
+   * The viewer configuration of a user who cannot browse the folder sends them
+   * back to their Shared folder when the document is shared with them by name,
+   * and not when they read it as a public document.
+   */
+  @Test
+  public void testCreateViewerSendsBackToSharedFolderOnlyUserTheDocumentIsSharedWith() throws Exception {
+    // Given
+    NodeImpl shared = documentIn("/Users/o___/ow___/owner/Private/Folder", "Shared Viewed Document.docx");
+    shared.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    shared.save();
+    NodeImpl publicDocument = documentIn("/Users/o___/ow___/owner/Public", "Public Viewed Document.docx");
+    publicDocument.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    publicDocument.save();
+    startSessionAs(USER_USERNAME);
+
+    try {
+      // When
+      Config sharedConfig = editorService.createViewer("http", "127.0.0.1", 8080, USER_USERNAME, null, shared.getUUID());
+      Config publicConfig = editorService.createViewer("http", "127.0.0.1", 8080, USER_USERNAME, null, publicDocument.getUUID());
+
+      // Then
+      assertFalse(sharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertTrue(sharedConfig.isSharedWithUser());
+      // the viewer page receives the copy made for a reader without location
+      assertTrue(Config.forViewer(sharedConfig, USER_USERNAME).isSharedWithUser());
+      assertFalse(publicConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertFalse(publicConfig.isSharedWithUser());
+      assertFalse(Config.forViewer(publicConfig, USER_USERNAME).isSharedWithUser());
+    } finally {
+      shared.remove();
+      publicDocument.remove();
+    }
+  }
+
+  /**
    * The editor configuration of a user who is not a member of the space of a
    * document names neither its folder nor its space: its drive is empty, while
    * the configuration of a member names both.

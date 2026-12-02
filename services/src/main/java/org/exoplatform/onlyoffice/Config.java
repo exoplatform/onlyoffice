@@ -145,6 +145,8 @@ public class Config implements Externalizable {
     protected String       userId, name;
     
     protected boolean      canAccessDocumentLocation;
+
+    protected boolean      sharedWithUser;
   
     protected boolean      allowEdition = true;
 
@@ -451,6 +453,19 @@ public class Config implements Externalizable {
     }
 
     /**
+     * Sets whether the document is shared with the user by name, so that the
+     * editor's back button takes a user who cannot browse its folder to their
+     * Shared folder.
+     *
+     * @param shared true when the document is shared with the user
+     * @return the builder
+     */
+    public Builder sharedWithUser(boolean shared) {
+      this.sharedWithUser = shared;
+      return this;
+    }
+
+    /**
      * Download url.
      *
      * @param downloadUrl the download url
@@ -525,6 +540,7 @@ public class Config implements Externalizable {
                                  docId,
                                  document,
                                  editor);
+      config.sharedWithUser = this.sharedWithUser;
       SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
       if (signingKey != null) {
         String jwtToken = Jwts.builder()
@@ -1210,6 +1226,12 @@ public class Config implements Externalizable {
   private String backTo;
 
   /**
+   * Whether the document is shared by name with the user this configuration
+   * was made for.
+   */
+  private boolean sharedWithUser;
+
+  /**
    * Instantiates a new config for use with {@link Externalizable} methods. User
    * by serialization.
    */
@@ -1670,6 +1692,28 @@ public class Config implements Externalizable {
   }
 
   /**
+   * Tells whether the document is shared by name with the user this
+   * configuration was made for: the editor's back button then takes a user who
+   * cannot browse the document's folder to their Shared folder, rather than to
+   * the restricted page.
+   *
+   * @return true when the document is shared with the user
+   */
+  public Boolean isSharedWithUser() {
+    return sharedWithUser;
+  }
+
+  /**
+   * Sets whether the document is shared by name with the user this
+   * configuration was made for.
+   *
+   * @param sharedWithUser true when the document is shared with the user
+   */
+  public void setSharedWithUser(boolean sharedWithUser) {
+    this.sharedWithUser = sharedWithUser;
+  }
+
+  /**
    * Create a copy of a viewer configuration for a visitor without an account,
    * without its path field and its explorer page link. Its download link is the
    * one that names the document by its id, which a visitor uses with the
@@ -1778,6 +1822,7 @@ public class Config implements Externalizable {
                                editorConfig);
     config.token = token;
     config.backTo = backTo;
+    config.sharedWithUser = sharedWithUser;
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
       config.token = Jwts.builder()
@@ -1846,6 +1891,7 @@ public class Config implements Externalizable {
                                editorConfig);
     config.token = token;
     config.backTo = backTo;
+    config.sharedWithUser = sharedWithUser;
     return config;
   }
 
