@@ -3407,7 +3407,7 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   @Test
   public void testDocumentLocationNotGivenOutsideOwnGroupDrive() throws Exception {
     // Given
-    NodeImpl otherGroupDocument = documentIn("/Groups/platform/administrators/Documents", "Admin Document.docx");
+    NodeImpl otherGroupDocument = documentIn("/Groups/platform/otherteam/Documents", "Other Team Document.docx");
     NodeImpl outsideDriveDocument = documentIn("/Groups/platform/users/ApplicationData", "Data Document.docx");
 
     try {
