@@ -1543,11 +1543,11 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     OfficeDocumentModel stored;
     try {
       stored = importContent(sourceFolderId, fileName, bytes, false);
-    } catch (IllegalAccessException e) {
+    } catch (IllegalAccessException _) {
       throw new IllegalAccessException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
-    } catch (ObjectNotFoundException e) {
+    } catch (ObjectNotFoundException _) {
       throw new ObjectNotFoundException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
-    } catch (IllegalStateException e) {
+    } catch (IllegalStateException _) {
       throw new IllegalStateException(HIDDEN_FOLDER_STORE_FAILED_MSG.formatted(folderParameter));
     }
     if (stored == null) {

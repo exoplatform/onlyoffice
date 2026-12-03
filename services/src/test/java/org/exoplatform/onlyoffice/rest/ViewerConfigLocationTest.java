@@ -144,7 +144,7 @@ class ViewerConfigLocationTest {
   }
 
   @Test
-  void theVisitorConfigurationKeepsWhatTheViewerNeeds() throws Exception {
+  void theVisitorConfigurationKeepsWhatTheViewerNeeds() {
     Config config = Config.editor("http://documentserver/", "word", "collaboration", PATH, "file-id")
                           .key("document-key")
                           .title("report.docx")

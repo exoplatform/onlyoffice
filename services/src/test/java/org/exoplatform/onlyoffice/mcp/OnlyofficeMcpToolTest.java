@@ -448,7 +448,7 @@ public class OnlyofficeMcpToolTest {
     when(parent.isNodeType("mix:referenceable")).thenReturn(true);
     when(parent.getUUID()).thenReturn("src-folder");
     stubStorage("src-folder", "report.odt", "odt-id");
-    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
 
     OfficeDocumentModel result = tool.convertDocument("doc-1", "odt", null);
 
@@ -476,7 +476,7 @@ public class OnlyofficeMcpToolTest {
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     stubParent(node, "src-folder");
     stubStorage("src-folder", "report.odt", "odt-id");
-    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
 
     when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
     OfficeDocumentModel hidden = tool.convertDocument("doc-1", "odt", null);
@@ -513,7 +513,8 @@ public class OnlyofficeMcpToolTest {
     Node node = stubExistingDocument("doc-1", "report.docx",
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     stubParent(node, "src-folder");
-    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
     when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
     when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
     doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))
@@ -525,7 +526,7 @@ public class OnlyofficeMcpToolTest {
                                                                                                         any(),
                                                                                                         any(),
                                                                                                         anyLong());
-    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
     when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
 
     IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.convertDocument("doc-1", "odt", null));
@@ -540,11 +541,12 @@ public class OnlyofficeMcpToolTest {
     Node node = stubExistingDocument("doc-1", "report.docx",
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     stubParent(node, "src-folder");
-    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
     when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
     when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
     doNothing().when(tool).waitBeforeNextPoll();
-    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
     when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
 
     IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.convertDocument("doc-1", "odt", null));
@@ -575,7 +577,8 @@ public class OnlyofficeMcpToolTest {
     Node node = stubExistingDocument("doc-1", "Quarter.docx",
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     stubParent(node, "src-folder");
-    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(mock(AbstractNode.class));
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
     when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
     when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
     doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))

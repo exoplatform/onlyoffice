@@ -59,6 +59,18 @@ public class Config implements Externalizable {
   /** The Constant EMPTY. */
   protected static final String           EMPTY           = "".intern();
 
+  /** The subject of the token that signs a configuration. */
+  private static final String             JWT_SUBJECT              = "exo-onlyoffice";
+
+  /** The claim of the token that holds the document. */
+  private static final String             JWT_CLAIM_DOCUMENT       = "document";
+
+  /** The claim of the token that holds the editor configuration. */
+  private static final String             JWT_CLAIM_EDITOR_CONFIG  = "editorConfig";
+
+  /** The claim of the token that holds the document type. */
+  private static final String             JWT_CLAIM_DOCUMENT_TYPE  = "documentType";
+
   protected Long databaseId;
 
   public Long getDatabaseId() {
@@ -544,10 +556,10 @@ public class Config implements Externalizable {
       SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
       if (signingKey != null) {
         String jwtToken = Jwts.builder()
-                              .setSubject("exo-onlyoffice")
-                              .claim("document", document)
-                              .claim("editorConfig", editor)
-                              .claim("documentType", documentType)
+                              .setSubject(JWT_SUBJECT)
+                              .claim(JWT_CLAIM_DOCUMENT, document)
+                              .claim(JWT_CLAIM_EDITOR_CONFIG, editor)
+                              .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
                               .signWith(signingKey)
                               .compact();
         config.setToken(jwtToken);
@@ -1826,10 +1838,10 @@ public class Config implements Externalizable {
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
       config.token = Jwts.builder()
-                         .setSubject("exo-onlyoffice")
-                         .claim("document", hiddenDocument)
-                         .claim("editorConfig", editorConfig)
-                         .claim("documentType", documentType)
+                         .setSubject(JWT_SUBJECT)
+                         .claim(JWT_CLAIM_DOCUMENT, hiddenDocument)
+                         .claim(JWT_CLAIM_EDITOR_CONFIG, editorConfig)
+                         .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
                          .signWith(signingKey)
                          .compact();
     }
@@ -1924,10 +1936,10 @@ public class Config implements Externalizable {
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
       String jwtToken = Jwts.builder()
-                            .setSubject("exo-onlyoffice")
-                            .claim("document", userDocument)
-                            .claim("editorConfig", userEditor)
-                            .claim("documentType", documentType)
+                            .setSubject(JWT_SUBJECT)
+                            .claim(JWT_CLAIM_DOCUMENT, userDocument)
+                            .claim(JWT_CLAIM_EDITOR_CONFIG, userEditor)
+                            .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
                             .signWith(signingKey)
                             .compact();
       config.setToken(jwtToken);

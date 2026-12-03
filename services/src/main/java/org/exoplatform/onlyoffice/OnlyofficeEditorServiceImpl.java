@@ -233,6 +233,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   /** The document property holding its last modification date. */
   private static final String              EXO_LAST_MODIFIED_DATE       = "exo:lastModifiedDate";
 
+  /** The property of a frozen node that holds the uuid of its versioned node. */
+  private static final String              JCR_FROZEN_UUID              = "jcr:frozenUuid";
+
   /** The document property marking a version saved by the editor. */
   private static final String              EOO_ONLYOFFICE_VERSION       = "eoo:onlyofficeVersion";
 
@@ -747,7 +750,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     String path = node.getPath();
 
     // only nt:file are supported for online edition
-    if (!node.isNodeType("nt:file")) {
+    if (!node.isNodeType(NodetypeConstant.NT_FILE)) {
       throw new OnlyofficeEditorException("Document should be a nt:file node: " + nodePath(workspace, path));
     }
     if (!canEditDocument(node)) {
@@ -1622,11 +1625,11 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // An anonymous visitor (public site viewer) has no drive or space to browse
       return false;
     }
-    if (node.isNodeType("nt:frozenNode")) {
+    if (node.isNodeType(NodetypeConstant.NT_FROZEN_NODE)) {
       // a version is under the version storage: the location is the one of its document
       try {
-        node = node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString());
-      } catch (ItemNotFoundException | AccessDeniedException e) {
+        node = node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString());
+      } catch (ItemNotFoundException | AccessDeniedException _) {
         return false;
       }
     }
@@ -1641,7 +1644,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
         return groupId != null && isGroupMember(userId, groupId);
       }
       Space space = spaceService.getSpaceByPrettyName(spaceName);
-      if (space == null && spaceName != null) {
+      if (space == null) {
         space = spaceService.getSpaceByGroupId("/spaces/" + spaceName);
       }
       return space != null && spaceService.isMember(space, userId);
@@ -1691,10 +1694,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     if (userId == null) {
       return false;
     }
-    if (node.isNodeType("nt:frozenNode")) {
+    if (node.isNodeType(NodetypeConstant.NT_FROZEN_NODE)) {
       try {
-        node = node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString());
-      } catch (ItemNotFoundException | AccessDeniedException e) {
+        node = node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString());
+      } catch (ItemNotFoundException | AccessDeniedException _) {
         return false;
       }
     }
@@ -2288,7 +2291,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * @throws RepositoryException the repository exception
    */
   protected Node nodeContent(Node node) throws RepositoryException {
-    return node.getNode("jcr:content");
+    return node.getNode(NodetypeConstant.JCR_CONTENT);
   }
 
   /**
@@ -2321,7 +2324,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * @throws RepositoryException the repository exception
    */
   protected Property data(Node content) throws RepositoryException {
-    return content.getProperty("jcr:data");
+    return content.getProperty(NodetypeConstant.JCR_DATA);
   }
 
   /**
@@ -3075,10 +3078,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    */
   protected void saveContent(Node node, Node content, InputStream data, String userId) throws RepositoryException {
     if (data != null) {
-      content.setProperty("jcr:data", data);
+      content.setProperty(NodetypeConstant.JCR_DATA, data);
     } else {
       // Set the same data to call listeners
-      content.setProperty("jcr:data", content.getProperty("jcr:data").getStream());
+      content.setProperty(NodetypeConstant.JCR_DATA, content.getProperty(NodetypeConstant.JCR_DATA).getStream());
     }
     if(LOG.isDebugEnabled()) {
       LOG.debug("jcr:data updated for (Node (id={},path={}), userId={})",
@@ -3120,7 +3123,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     boolean written = false;
     // written into the created file: a copy that replaces it would not keep its permissions
     try {
-      try (InputStream stream = content.getProperty("jcr:data").getStream(); OutputStream out = Files.newOutputStream(copy)) {
+      try (InputStream stream = content.getProperty(NodetypeConstant.JCR_DATA).getStream(); OutputStream out = Files.newOutputStream(copy)) {
         stream.transferTo(out);
       }
       // complete once both streams are closed: a close that fails leaves an incomplete copy
@@ -3161,7 +3164,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
                                String userId) throws RepositoryException {
     try (InputStream stream = Files.newInputStream(head)) {
       Calendar writtenTime = Calendar.getInstance();
-      content.setProperty("jcr:data", stream);
+      content.setProperty(NodetypeConstant.JCR_DATA, stream);
       content.setProperty("jcr:lastModified", writtenTime);
       if (content.hasProperty("exo:dateModified")) {
         content.setProperty("exo:dateModified", writtenTime);
@@ -4040,26 +4043,25 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    */
   @Override
   public DocumentContent getDocumentContent(String workspace,
-                                            String fileId) throws DocumentNotFoundException,
-                                                           IllegalAccessException,
+                                            String fileId) throws IllegalAccessException,
                                                            OnlyofficeEditorException {
     if (isSuspendDownloadDocument()) {
       throw new IllegalAccessException("The download of documents is suspended");
     }
     try {
       Node node = getDocumentById(workspace, fileId);
-      boolean frozenFile = node.isNodeType("nt:frozenNode") && node.hasProperty("jcr:frozenPrimaryType")
-          && "nt:file".equals(node.getProperty("jcr:frozenPrimaryType").getString());
-      if (!node.isNodeType("nt:file") && !frozenFile) {
+      boolean frozenFile = node.isNodeType(NodetypeConstant.NT_FROZEN_NODE) && node.hasProperty("jcr:frozenPrimaryType")
+          && NodetypeConstant.NT_FILE.equals(node.getProperty("jcr:frozenPrimaryType").getString());
+      if (!node.isNodeType(NodetypeConstant.NT_FILE) && !frozenFile) {
         throw new DocumentNotFoundException("Not a file: " + fileId);
       }
       // The access check of a version download is this read of its live
       // document with the session of the caller: a version is under the version
       // storage, which the caller's rights on the document do not govern, so a
       // version of a document the caller cannot read is not found
-      Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty("jcr:frozenUuid").getString()) : node;
-      Node content = node.getNode("jcr:content");
-      InputStream data = content.getProperty("jcr:data").getStream();
+      Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString()) : node;
+      Node content = node.getNode(NodetypeConstant.JCR_CONTENT);
+      InputStream data = content.getProperty(NodetypeConstant.JCR_DATA).getStream();
       String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
                                                             : "application/octet-stream";
       String name = downloadFileName(document);
@@ -4092,7 +4094,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     try {
       // the name of an old uploaded file can be already encoded
       fileName = URLDecoder.decode(fileName, StandardCharsets.UTF_8);
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException _) {
       LOG.debug("The file name is already decoded");
     }
     fileName = Text.unescapeIllegalJcrChars(fileName);
@@ -4162,7 +4164,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   public byte[] convertNodeContentToPdf(Node node, String userId) throws RepositoryException {
 
     String originalFileType ;
-    String fileMimeType = node.getNode("jcr:content").getProperty("jcr:mimeType").getString();
+    String fileMimeType = node.getNode(NodetypeConstant.JCR_CONTENT).getProperty("jcr:mimeType").getString();
     if (fileMimeType.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
       originalFileType="docxf";
     } else if (fileMimeType.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document.form")) {
@@ -4524,7 +4526,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // node out before updating jcr:data.
       checkout(node);
       Node data = nodeContent(node);
-      data.setProperty("jcr:data", new ByteArrayInputStream(content));
+      data.setProperty(NodetypeConstant.JCR_DATA, new ByteArrayInputStream(content));
       data.setProperty("jcr:lastModified", Calendar.getInstance());
       if (node.canAddMixin("exo:modify")) {
         node.addMixin("exo:modify");

@@ -319,14 +319,14 @@ public interface OnlyofficeEditorService {
    * @param workspace the workspace
    * @param fileId the id of the document or of one of its versions
    * @return {@link DocumentContent} the content, with its type and its name
-   * @throws DocumentNotFoundException when the document does not exist, is
-   *           not a file, or cannot be read by the caller
    * @throws IllegalAccessException when the download is suspended by the
    *           administrator
-   * @throws OnlyofficeEditorException when the content cannot be read
+   * @throws OnlyofficeEditorException when the content cannot be read, a
+   *           {@link DocumentNotFoundException} when the document does not
+   *           exist, is not a file, or cannot be read by the caller
    */
   DocumentContent getDocumentContent(String workspace,
-                                     String fileId) throws DocumentNotFoundException, IllegalAccessException, OnlyofficeEditorException;
+                                     String fileId) throws IllegalAccessException, OnlyofficeEditorException;
 
   /**
    * Builds status object based on params. Obtains the config
