@@ -47,7 +47,8 @@ public class OnlyofficeFileViewer extends UIForm {
                                                  workspace,
                                                  fileId);
 
-      return config;
+      // a visitor without an account, or a user who cannot browse the folder, gets the configuration without its location
+      return Config.forViewer(config, request.getRemoteUser());
     } catch (RepositoryException | OnlyofficeEditorException e) {
       LOG.error("Cannot create viewer config for fileId: " + fileId + ", workspace: " + workspace, e);
     }

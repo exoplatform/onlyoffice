@@ -2,7 +2,9 @@ package org.exoplatform.onlyoffice;
 
 import static org.mockito.ArgumentMatchers.any;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
@@ -12,7 +14,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import javax.jcr.AccessDeniedException;
 import javax.jcr.Node;
 import javax.jcr.Session;
 
@@ -3238,6 +3239,7 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     // Given
     Node node = createDocument("Anonymous Document.docx", "nt:file", "testContent", false);
     assertTrue(node.getPath().startsWith("/Users"));
+    String parentPath = node.getParent().getPath();
     startAnonymousSession();
 
     // When
@@ -3247,6 +3249,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     assertNotNull(config);
     assertEquals(OnlyofficeEditorService.VIEW_MODE, config.getEditorConfig().getMode());
     assertFalse(config.getEditorConfig().isCanAccessDocumentLocation());
+    // the visitor copy, as the viewer answers it, names no parent folder of the document
+    assertFalse(config.forVisitor().toJSON().contains(parentPath));
     node.remove();
   }
 
@@ -3285,6 +3289,598 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * A user who holds a read right on a document of another user's personal
+   * drive, by a direct share, is not given its location.
+   */
+  @Test
+  public void testDocumentLocationNotGivenForDirectShareInAnotherUserDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Private/Folder", "Shared Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertFalse(canAccess);
+    node.remove();
+  }
+
+  /**
+   * A user is not given the location of a public document of another user's
+   * personal drive.
+   */
+  @Test
+  public void testDocumentLocationNotGivenForPublicDocumentInAnotherUserDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Public", "Public Document.docx");
+    node.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    node.save();
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertFalse(canAccess);
+    node.remove();
+  }
+
+  /**
+   * The owner of a personal drive is given the location of a document in it.
+   */
+  @Test
+  public void testDocumentLocationGivenToOwnerOfPersonalDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Own Document.docx");
+
+    // When
+    boolean canAccess = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+    // Then
+    assertTrue(canAccess);
+    node.remove();
+  }
+
+  /**
+   * A member of the space is given the location of a document in its drive,
+   * and a user who is not a member is not, whatever right the document grants
+   * to the user.
+   */
+  @Test
+  public void testDocumentLocationGivenOnlyToMemberOfSpace() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Space Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(false);
+    Mockito.when(spaceService.isMember(space, "member")).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, "member");
+      boolean canAccessAsOther = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+      // Then
+      assertTrue(canAccessAsMember);
+      assertFalse(canAccessAsOther);
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+  /**
+   * A member of a group is given the location of a document in the group's
+   * drive, and a user who is not a member is not, whatever right the document
+   * grants to the user.
+   */
+  @Test
+  public void testDocumentLocationGivenOnlyToMemberOfGroupDrive() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/platform/users/Documents/Folder", "Group Document.docx");
+    node.setPermissions(Map.of("outsider", new String[] { PermissionType.READ }));
+    node.save();
+
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+      boolean canAccessAsOther = onlyofficeEditorService.canAccessDocumentLocation(node, "outsider");
+
+      // Then
+      assertTrue(canAccessAsMember);
+      assertFalse(canAccessAsOther);
+    } finally {
+      node.remove();
+    }
+  }
+
+  /**
+   * The member of a group is not given the location of a document of another
+   * group's drive, nor of a document of the group's node that is outside its
+   * drive.
+   */
+  @Test
+  public void testDocumentLocationNotGivenOutsideOwnGroupDrive() throws Exception {
+    // Given
+    NodeImpl otherGroupDocument = documentIn("/Groups/platform/otherteam/Documents", "Other Team Document.docx");
+    NodeImpl outsideDriveDocument = documentIn("/Groups/platform/users/ApplicationData", "Data Document.docx");
+
+    try {
+      // When
+      boolean canAccessOtherGroup = onlyofficeEditorService.canAccessDocumentLocation(otherGroupDocument, USER_USERNAME);
+      boolean canAccessOutsideDrive = onlyofficeEditorService.canAccessDocumentLocation(outsideDriveDocument, USER_USERNAME);
+
+      // Then
+      assertFalse(canAccessOtherGroup);
+      assertFalse(canAccessOutsideDrive);
+    } finally {
+      otherGroupDocument.remove();
+      outsideDriveDocument.remove();
+    }
+  }
+
+  /**
+   * A document under folders of a group drive, one of them named Documents, is
+   * in the drive of the group whose node holds the first Documents folder: a
+   * member of that group is given its location.
+   */
+  @Test
+  public void testDocumentLocationOfGroupDriveIsTheDriveOfTheFirstDocumentsFolder() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/platform/users/Documents/team/Documents", "Nested Document.docx");
+
+    try {
+      // When
+      boolean canAccessAsMember = onlyofficeEditorService.canAccessDocumentLocation(node, USER_USERNAME);
+
+      // Then
+      assertTrue(canAccessAsMember);
+    } finally {
+      node.remove();
+    }
+  }
+
+  /**
+   * A user who can read a document downloads its content by the id of the
+   * document.
+   */
+  @Test
+  public void testDownloadByIdGivesContentToReader() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Download Document.docx", "nt:file", "testContent", false);
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("testContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    assertEquals("application/vnd.oasis.opendocument.text", String.valueOf(response.getMetadata().getFirst("Content-Type")));
+    javax.ws.rs.core.CacheControl cacheControl = (javax.ws.rs.core.CacheControl) response.getMetadata().getFirst("Cache-Control");
+    assertTrue(cacheControl.isNoStore() && cacheControl.isPrivate());
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Content-Disposition")).contains("Download%20Document.docx"));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A user who cannot read a document is answered as if the document did not
+   * exist, whatever the reader the request is built for.
+   */
+  @Test
+  public void testDownloadByIdIsNotFoundForUserWhoCannotRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Hidden Document.docx", "nt:file", "testContent", false);
+    node.setPermissions(Map.of("someone-else", new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(404, response.getStatus());
+    assertEquals("{\"error\":\"Document not found\"}", response.getEntity());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A visitor without an account downloads by its id a document anyone may
+   * read, the one its viewer shows.
+   */
+  @Test
+  public void testDownloadByIdGivesContentToVisitorWhenAnyoneMayRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Public Document.docx", "nt:file", "publicContent", false);
+    node.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startAnonymousSession();
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("publicContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A visitor without an account is answered as not found for a document that
+   * only signed-in users may read, the same answer as for a missing document.
+   */
+  @Test
+  public void testDownloadByIdIsNotFoundForVisitorWhenOnlyUsersMayRead() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Users Document.docx", "nt:file", "usersContent", false);
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startAnonymousSession();
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals(404, response.getStatus());
+    assertEquals("{\"error\":\"Document not found\"}", response.getEntity());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * A version the caller can read, of a document the caller cannot read, is
+   * answered as not found: reading the live document is the access check of a
+   * version download.
+   */
+  @Test
+  public void testDownloadByIdOfReadableVersionIsNotFoundWhenItsDocumentIsNotReadable() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/o___/ow___/owner/Private/Folder", "Unreadable Document.docx");
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    String frozenId = ((NodeImpl) version.getNode("jcr:frozenNode")).getIdentifier();
+    node.setPermissions(Map.of("someone-else", new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+    // the version itself is readable by the caller
+    assertNotNull(session.getNodeByUUID(frozenId));
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  frozenId);
+
+    // Then
+    assertEquals(404, response.getStatus());
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * The editor configuration of a user who cannot be given the location of
+   * the document does not name its parent folder, and the configuration the
+   * co-editors share keeps it.
+   */
+  @Test
+  public void testCreateEditorGivesNoParentFolderToUserWithoutDocumentLocation() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Located Document.docx");
+    Config own = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // When
+    Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // Then
+    assertFalse(other.getEditorConfig().isCanAccessDocumentLocation());
+    assertEquals("...", other.getDocument().getInfo().getFolder());
+    assertFalse(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Folder"));
+    assertEquals("Folder", own.getDocument().getInfo().getFolder());
+    assertTrue(own.getEditorPage().getDisplayPath(), own.getEditorPage().getDisplayPath().contains("Folder"));
+    node.remove();
+  }
+
+  /**
+   * A user the document was shared to keeps the folder of their own link to it
+   * in the display path, while the folder of the document is not named.
+   */
+  @Test
+  public void testCreateEditorKeepsOwnFolderOfSharedDocumentInDisplayPath() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Shared Document.docx");
+    NodeImpl link = documentIn("/Users/r___/ro___/root/Documents/Received", "Shared Document.docx");
+    editorService.addFilePreferences(node, "root", link.getPath());
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // When
+    Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    // Then
+    assertFalse(other.getEditorConfig().isCanAccessDocumentLocation());
+    assertEquals("...", other.getDocument().getInfo().getFolder());
+    assertTrue(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Received"));
+    assertFalse(other.getEditorPage().getDisplayPath(), other.getEditorPage().getDisplayPath().contains("Folder"));
+    // a personal drive names no space or group: the drive is kept
+    assertEquals("nodeDrive", other.getEditorPage().getDrive());
+    link.remove();
+    node.remove();
+  }
+
+  /**
+   * The editor configuration of a user who cannot browse the folder of a
+   * document shared with them by name sends them back to their Shared folder;
+   * without such a share, it does not.
+   */
+  @Test
+  public void testCreateEditorSendsBackToSharedFolderOnlyUserTheDocumentIsSharedWith() throws Exception {
+    // Given
+    NodeImpl shared = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Shared Back Document.docx");
+    shared.setPermissions(Map.of(USER_USERNAME, PermissionType.ALL, "root", PermissionType.ALL));
+    shared.save();
+    NodeImpl notShared = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Not Shared Document.docx");
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, shared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+    editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, notShared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+    try {
+      // When
+      Config sharedConfig = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, shared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+      Config notSharedConfig = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, notShared.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // Then
+      assertFalse(sharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertTrue(sharedConfig.isSharedWithUser());
+      // the editor page receives the copy made for a reader without location
+      assertTrue(Config.forEditor(sharedConfig).isSharedWithUser());
+      // the page reads the flag from the configuration it is given
+      assertTrue(Config.forEditor(sharedConfig).toJSON().contains("\"sharedWithUser\":true"));
+      assertFalse(notSharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertFalse(notSharedConfig.isSharedWithUser());
+      assertFalse(Config.forEditor(notSharedConfig).isSharedWithUser());
+    } finally {
+      shared.remove();
+      notShared.remove();
+    }
+  }
+
+  /**
+   * The viewer configuration of a user who cannot browse the folder sends them
+   * back to their Shared folder when the document is shared with them by name,
+   * and not when they read it as a public document.
+   */
+  @Test
+  public void testCreateViewerSendsBackToSharedFolderOnlyUserTheDocumentIsSharedWith() throws Exception {
+    // Given
+    NodeImpl shared = documentIn("/Users/o___/ow___/owner/Private/Folder", "Shared Viewed Document.docx");
+    shared.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    shared.save();
+    NodeImpl publicDocument = documentIn("/Users/o___/ow___/owner/Public", "Public Viewed Document.docx");
+    publicDocument.setPermissions(Map.of(IdentityConstants.ANY, new String[] { PermissionType.READ }));
+    publicDocument.save();
+    startSessionAs(USER_USERNAME);
+
+    try {
+      // When
+      Config sharedConfig = editorService.createViewer("http", "127.0.0.1", 8080, USER_USERNAME, null, shared.getUUID());
+      Config publicConfig = editorService.createViewer("http", "127.0.0.1", 8080, USER_USERNAME, null, publicDocument.getUUID());
+
+      // Then
+      assertFalse(sharedConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertTrue(sharedConfig.isSharedWithUser());
+      // the viewer page receives the copy made for a reader without location
+      assertTrue(Config.forViewer(sharedConfig, USER_USERNAME).isSharedWithUser());
+      // the page reads the flag from the configuration it is given
+      assertTrue(Config.forViewer(sharedConfig, USER_USERNAME).toJSON().contains("\"sharedWithUser\":true"));
+      assertFalse(publicConfig.getEditorConfig().isCanAccessDocumentLocation());
+      assertFalse(publicConfig.isSharedWithUser());
+      assertFalse(Config.forViewer(publicConfig, USER_USERNAME).isSharedWithUser());
+    } finally {
+      shared.remove();
+      publicDocument.remove();
+    }
+  }
+
+  /**
+   * The editor configuration of a user who is not a member of the space of a
+   * document names neither its folder nor its space: its drive is empty, while
+   * the configuration of a member names both.
+   */
+  @Test
+  public void testCreateEditorGivesNoSpaceToUserOutsideTheSpace() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Team Document.docx");
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      Config member = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // When
+      Config other = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+
+      // Then
+      assertEquals("", other.getEditorPage().getDrive());
+      assertEquals(":.../Team Document.docx", other.getEditorPage().getDisplayPath());
+      // the test container names the drive of every node "nodeDrive"
+      assertEquals("nodeDrive", member.getEditorPage().getDrive());
+      assertEquals("nodeDrive:Folder/Team Document.docx", member.getEditorPage().getDisplayPath());
+      // the token the page holds is signed again over the document it is given: it names no folder either
+      assertNotNull(other.getToken());
+      assertTrue(tokenPayload(member.getToken()).contains("Folder"));
+      String otherPayload = tokenPayload(other.getToken());
+      assertFalse(otherPayload, otherPayload.contains("Folder"));
+      assertTrue(otherPayload, otherPayload.contains("..."));
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+  /**
+   * The display path of a document of a space names its folder and its space
+   * to a member of the space, and neither to a user who is not a member.
+   */
+  @Test
+  public void testDisplayPathOfSpaceDocumentNamesFolderOnlyToMember() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Groups/spaces/team/Documents/Folder", "Space Document.docx");
+    Space space = Mockito.mock(Space.class);
+    SpaceService spaceService = Mockito.mock(SpaceService.class);
+    Mockito.when(spaceService.getSpaceByPrettyName("team")).thenReturn(space);
+    Mockito.when(spaceService.isMember(space, USER_USERNAME)).thenReturn(false);
+    Mockito.when(spaceService.isMember(space, "member")).thenReturn(true);
+    SpaceService initialSpaceService = onlyofficeEditorService.spaceService;
+    setSpaceService(spaceService);
+    try {
+      // When
+      String forMember = onlyofficeEditorService.getDisplayPath(node, "member");
+      String forOther = onlyofficeEditorService.getDisplayPath(node, USER_USERNAME);
+
+      // Then
+      // the test container names the drive of every node "nodeDrive"
+      assertEquals("nodeDrive:Folder/Space Document.docx", forMember);
+      assertEquals(":.../Space Document.docx", forOther);
+    } finally {
+      setSpaceService(initialSpaceService);
+      node.remove();
+    }
+  }
+
+  /**
+   * A download request for an id that is not an identifier is refused.
+   */
+  @Test
+  public void testDownloadByIdIsRefusedForMalformedId() throws Exception {
+    // Given
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download("collaboration",
+                                                                                                                  "../Users/john");
+
+    // Then
+    assertEquals(400, response.getStatus());
+  }
+
+  /**
+   * A user who can read a document downloads the content of one of its
+   * versions by the id of the version, which is under the version storage.
+   */
+  @Test
+  public void testDownloadByIdGivesVersionContentToReader() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Versioned Document.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    String frozenId = ((NodeImpl) version.getNode("jcr:frozenNode")).getIdentifier();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  frozenId);
+
+    // Then
+    assertEquals(200, response.getStatus());
+    assertEquals("testContent", new String(((java.io.InputStream) response.getEntity()).readAllBytes()));
+    assertTrue(String.valueOf(response.getMetadata().getFirst("Content-Disposition")).contains("Versioned%20Document.docx"));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  /**
+   * The owner of a document, and a member of its space, keep the location when
+   * they open one of its versions, which is under the version storage. Another
+   * user does not get it.
+   */
+  @Test
+  public void testDocumentLocationOfVersionIsTheOneOfItsDocument() throws Exception {
+    // Given
+    NodeImpl node = documentIn("/Users/j___/jo___/joh___/" + USER_USERNAME + "/Private/Folder", "Versioned Owner Document.docx");
+    javax.jcr.version.Version version = node.checkin();
+    node.checkout();
+    Node frozen = version.getNode("jcr:frozenNode");
+
+    // When
+    boolean ownerCanAccess = onlyofficeEditorService.canAccessDocumentLocation(frozen, USER_USERNAME);
+    boolean otherCanAccess = onlyofficeEditorService.canAccessDocumentLocation(frozen, "someone-else");
+
+    // Then
+    assertTrue(ownerCanAccess);
+    assertFalse(otherCanAccess);
+    node.remove();
+  }
+
+  /**
+   * The name a download is given encodes the quote, the line break and the
+   * asterisk of a document title, in the plain and the extended parameter.
+   */
+  @Test
+  public void testDownloadNameEncodesQuoteLineBreakAndAsterisk() throws Exception {
+    // Given
+    NodeImpl node = createDocument("Named Document.docx", "nt:file", "testContent", false);
+    node.addMixin("exo:rss-enable");
+    node.setProperty("exo:title", "a\"b\r\nc*d.docx");
+    node.setPermissions(Map.of(USER_USERNAME, new String[] { PermissionType.READ }));
+    node.save();
+    String workspace = session.getWorkspace().getName();
+    startSessionAs(USER_USERNAME);
+
+    // When
+    javax.ws.rs.core.Response response = new org.exoplatform.onlyoffice.rest.EditorService(editorService).download(workspace,
+                                                                                                                  node.getUUID());
+
+    // Then
+    assertEquals("attachment; filename=\"a%22b%0D%0Ac%2Ad.docx\"; filename*=UTF-8''a%22b%0D%0Ac%2Ad.docx",
+                 response.getMetadata().getFirst("Content-Disposition"));
+    startSessionAs("root");
+    node.remove();
+  }
+
+  private static String tokenPayload(String token) {
+    return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
+  }
+
+  private NodeImpl documentIn(String folderPath, String title) throws Exception {
+    NodeImpl node = createDocument(title, "nt:file", "testContent", false);
+    Node folder = session.getRootNode();
+    for (String segment : folderPath.substring(1).split("/")) {
+      folder = folder.hasNode(segment) ? folder.getNode(segment) : folder.addNode(segment, "nt:folder");
+    }
+    session.save();
+    session.move(node.getPath(), folderPath + "/" + node.getName());
+    session.save();
+    return (NodeImpl) session.getNodeByUUID(node.getUUID());
+  }
+
+  private void setSpaceService(SpaceService spaceService) throws Exception {
+    java.lang.reflect.Field field = OnlyofficeEditorServiceImpl.class.getDeclaredField("spaceService");
+    field.setAccessible(true);
+    field.set(onlyofficeEditorService, spaceService);
+  }
+
+  /**
    * An anonymous visitor asks for the viewer of a document that grants no read
    * right to any user: the document is read through the request's anonymous
    * session, which refuses it.
@@ -3302,8 +3898,8 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     try {
       editorService.createViewer("http", "127.0.0.1", 8080, null, null, node.getUUID());
       fail("An anonymous visitor must not get the viewer of a document no user may read publicly");
-    } catch (AccessDeniedException e) {
-      // expected: the anonymous session cannot read the node
+    } catch (DocumentNotFoundException _) {
+      // expected: the anonymous session cannot read the node, answered as a missing document
     } finally {
       node.remove();
     }

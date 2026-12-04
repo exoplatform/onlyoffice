@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import javax.annotation.security.RolesAllowed;
 import javax.jcr.RepositoryException;
@@ -36,6 +37,7 @@ import javax.ws.rs.POST;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
@@ -50,11 +52,11 @@ import org.json.simple.parser.ParseException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.exoplatform.common.http.HTTPStatus;
 import org.exoplatform.onlyoffice.BadParameterException;
 import org.exoplatform.onlyoffice.ChangeState;
 import org.exoplatform.onlyoffice.Config;
 import org.exoplatform.onlyoffice.DocumentContent;
+import org.exoplatform.onlyoffice.DocumentNotFoundException;
 import org.exoplatform.onlyoffice.DocumentStatus;
 import org.exoplatform.onlyoffice.OnlyofficeEditorException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
@@ -81,6 +83,10 @@ public class EditorService implements ResourceContainer {
 
   /** The Constant LOG. */
   protected static final Log LOG         = ExoLogger.getLogger(EditorService.class);
+
+  private static final Pattern WORKSPACE_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
+  private static final Pattern FILE_ID_PATTERN   = Pattern.compile("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
 
   /**
    * Response builder for connect and state.
@@ -390,11 +396,66 @@ public class EditorService implements ResourceContainer {
                                            request.getRemoteUser(),
                                            workspace,
                                            fileId);
-      return Response.ok().entity(config).build();
+      return Response.ok().entity(Config.forViewer(config, request.getRemoteUser())).cacheControl(noStore()).build();
+    } catch (DocumentNotFoundException e) {
+      LOG.debug("Viewer config not given for fileId: {}, workspace: {}", fileId, workspace, e);
+      return error(Status.NOT_FOUND, "Document not found");
     } catch (OnlyofficeEditorException | RepositoryException e) {
-      LOG.error("Cannot create viewer config for fileId: " + fileId + ", workspace: " + workspace, e);
-      return Response.status(HTTPStatus.INTERNAL_ERROR).entity("{\"error\":\"" + e.getMessage() + "\"}").build();
+      LOG.error("Cannot create viewer config for fileId: {}, workspace: {}", fileId, workspace, e);
+      return error(Status.INTERNAL_SERVER_ERROR, "Cannot create viewer config");
     }
+  }
+
+  /**
+   * Downloads the content of a document the caller can read, by its id. The
+   * document is read with the session of the caller, and is answered as not
+   * found when the caller cannot read it. A visitor without an account reads
+   * with the anonymous session, so it downloads only a document anyone may
+   * read, the one its viewer already shows.
+   *
+   * @param workspace the workspace
+   * @param fileId the file id
+   * @return the response
+   */
+  @GET
+  @Path("/download/{workspace}/{fileId}")
+  public Response download(@PathParam("workspace") String workspace, @PathParam("fileId") String fileId) {
+    if (workspace == null || !WORKSPACE_PATTERN.matcher(workspace).matches() || fileId == null
+        || !FILE_ID_PATTERN.matcher(fileId).matches()) {
+      return error(Status.BAD_REQUEST, "Invalid document reference");
+    }
+    try {
+      DocumentContent content = editors.getDocumentContent(workspace, fileId);
+      return Response.ok(content.getData(), content.getType())
+                     .header("Content-Disposition",
+                             "attachment; filename=\"" + content.getName() + "\"; filename*=UTF-8''" + content.getName())
+                     .cacheControl(noStore())
+                     .build();
+    } catch (DocumentNotFoundException e) {
+      LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
+      return error(Status.NOT_FOUND, "Document not found");
+    } catch (IllegalAccessException e) {
+      LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
+      return error(Status.FORBIDDEN, "Download is not allowed");
+    } catch (OnlyofficeEditorException e) {
+      LOG.error("Cannot download the document for fileId: {}, workspace: {}", fileId, workspace, e);
+      return error(Status.INTERNAL_SERVER_ERROR, "Cannot download the document");
+    }
+  }
+
+  private static Response error(Status status, String message) {
+    return Response.status(status)
+                   .type(MediaType.APPLICATION_JSON)
+                   .entity("{\"error\":\"" + message + "\"}")
+                   .cacheControl(noStore())
+                   .build();
+  }
+
+  private static CacheControl noStore() {
+    CacheControl cacheControl = new CacheControl();
+    cacheControl.setPrivate(true);
+    cacheControl.setNoStore(true);
+    return cacheControl;
   }
 
   /**
@@ -448,7 +509,8 @@ public class EditorService implements ResourceContainer {
             if (LOG.isDebugEnabled()) {
               LOG.debug("> Onlyoffice document config: " + workspace + ":" + path + " -> " + config.getDocument().getKey());
             }
-            resp.config(config).ok();
+            // a user who cannot browse the folder of the document gets no path and no explorer page link
+            resp.config(Config.forEditor(config)).ok();
           } else {
             LOG.warn("ConversationState not set to create editor config");
             resp.error("User not authenticated").status(Status.UNAUTHORIZED);
