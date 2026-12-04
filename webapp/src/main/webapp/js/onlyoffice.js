@@ -512,9 +512,11 @@
         var fullscreenUrl = eXo.env.portal.userName !== '' ? config.editorUrl : config.editorUrl.replace(eXo.env.portal.metaPortalName, eXo.env.portal.portalName);
         config.editorConfig.embedded = {
           fullscreenUrl: fullscreenUrl,
-          saveUrl: config.downloadUrl,
           toolbarDocked: "top"
         };
+        if (config.downloadUrl) {
+          config.editorConfig.embedded.saveUrl = config.downloadUrl;
+        }
 
         var retries = 15;
         var timeout = 200;
@@ -590,7 +592,10 @@
      */
       var getBackUrl = function(config) {
       if (config.editorConfig && !config.editorConfig.canAccessDocumentLocation) {
-        const url = new URL(window.location.origin + eXo.env.portal.context + "/" + eXo.env.portal.portalName + "/restricted-drive");
+        // a reader who cannot browse the folder goes back to their Shared folder
+        // when the document is shared with them, else to the restricted page
+        const page = config.sharedWithUser ? "/documents/Private/Documents/Shared?view=folder" : "/restricted-drive";
+        const url = new URL(window.location.origin + eXo.env.portal.context + "/" + eXo.env.portal.portalName + page);
         return url.toString();
       }
       if(!config.backTo){
@@ -611,7 +616,9 @@
      */
     this.initEmbeddedViewer = function(config) {
       if (config) {
-        config.downloadUrl = config.downloadUrl.replaceAll("%", "%25");
+        if (config.downloadUrl) {
+          config.downloadUrl = config.downloadUrl.replaceAll("%", "%25");
+        }
         log("Initialize viewer for document: " + config.docId);
         log("i18n: " + JSON.stringify(messages));
         createViewer(config).done(function(localConfig) {
@@ -687,12 +694,14 @@
                 currentConfig.document.title = state.title;
                 window.document.title = window.document.title.replace(oldTitle, state.title);
                 $("#editor-drawer").find(".editable-title").text(state.title).append("<i class='uiIconPencilEdit'></i>");
-                var documentOldTitle = config.explorerUrl.substr(config.explorerUrl.lastIndexOf("/"));
-                var url = config.explorerUrl.split(documentOldTitle)[0];
-                var documentNewPath = url + "/" + state.title;
-                config.explorerUrl = documentNewPath;
-                $("#see-more-btn").attr("href", config.explorerUrl);
-                $("#see-more-btn").prop("disabled", true);
+                if (config.explorerUrl) {
+                  var documentOldTitle = config.explorerUrl.substr(config.explorerUrl.lastIndexOf("/"));
+                  var url = config.explorerUrl.split(documentOldTitle)[0];
+                  var documentNewPath = url + "/" + state.title;
+                  config.explorerUrl = documentNewPath;
+                  $("#see-more-btn").attr("href", config.explorerUrl);
+                  $("#see-more-btn").prop("disabled", true);
+                }
                 setTimeout(function() {
                   $("#see-more-btn").prop("disabled", false);
                 }, 5000);
@@ -1031,9 +1040,11 @@
         var fullscreenUrl = eXo.env.portal.userName !== '' ? config.editorUrl : config.editorUrl.replace(eXo.env.portal.metaPortalName, eXo.env.portal.portalName);
         config.editorConfig.embedded = {
           fullscreenUrl: fullscreenUrl,
-          saveUrl: config.downloadUrl,
           toolbarDocked: "top"
         };
+        if (config.downloadUrl) {
+          config.editorConfig.embedded.saveUrl = config.downloadUrl;
+        }
         new DocsAPI.DocEditor("onlyoffice", config)
       }).catch(function(xhr, status, error) {
         log("Cannot get viewer config: " + error);
@@ -1133,10 +1144,14 @@
       } catch (error) {
         //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
       }
-      try {
-        config.path = decodeURI(config.path);
-      } catch (error) {
-        //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
+      // a user who cannot browse the folder of the document gets no path and no explorer page link
+      var hasLocation = !!config.path;
+      if (hasLocation) {
+        try {
+          config.path = decodeURI(config.path);
+        } catch (error) {
+          //No problem, we can use the title as is, it does not need to be decoded and it contains a % character
+        }
       }
       var drive = config.editorPage.drive;
       if (drive === null) {
@@ -1144,15 +1159,29 @@
         return;
       }
       var $bar = $("#editor-drawer");
-      if (drive.startsWith('spaces/')) {
+      // the folder breadcrumb of a space document is built from its path; the one of a personal drive comes from the
+      // display path, which the server gives for the user (the own folder of a shared document included)
+      var showFolder = true;
+      if (!drive) {
+        // a user who cannot browse the folder of a space or group document is told neither the folder nor the drive
+        showFolder = false;
+        var folders = config.editorPage.displayPath.split(':')[1].split('/');
+        var title = folders.pop();
+        var pathFolders = [];
+        $bar.find(".spaceAvatar").hide();
+      } else if (drive.startsWith('spaces/')) {
+        showFolder = hasLocation;
         var folders = config.editorPage.displayPath.split(':')[1].split('/');
         var title = folders.pop();
         var spaceName = drive.split('spaces/')[1];
         var spaceNameWithoutAccent = this.removeAccents(spaceName);
         var newDrivePath = spaceNameWithoutAccent.replace(/\ /g, '_').toLowerCase();
-        var pathDocument = config.path.split(newDrivePath + '/')[1];
-        pathDocument = pathDocument.substring(0, pathDocument.lastIndexOf('/'))
-        var pathFolders = pathDocument.split('/');
+        var pathFolders = [];
+        if (hasLocation) {
+          var pathDocument = config.path.split(newDrivePath + '/')[1];
+          pathDocument = pathDocument.substring(0, pathDocument.lastIndexOf('/'))
+          pathFolders = pathDocument.split('/');
+        }
         var $avatarSpaceElem = $bar.find(".spaceAvatar img");
         $avatarSpaceElem.attr("src", "/rest/v1/social/spaces/" + newDrivePath + "/avatar");
         var $tooltipSpaceElem = $bar.find(".spaceAvatar img");
@@ -1173,9 +1202,13 @@
       $("#alert-saved").append(message('AlertSave'));
       $("#alert-error").append(message('ErrorSave'));
       $("#save-btn").append(message('SaveButton'));
-      $("#see-more-btn").attr("data-original-title", message('SeeMoreButton'))
-        .attr("href", config.explorerUrl)
-        .attr("target", "_blank");
+      if (config.explorerUrl) {
+        $("#see-more-btn").attr("data-original-title", message('SeeMoreButton'))
+          .attr("href", config.explorerUrl)
+          .attr("target", "_blank");
+      } else {
+        $("#see-more-btn").hide();
+      }
       $("#load-more-btn").append(message('LoadMoreButton'));
       $("#open-drawer-btn").attr("data-original-title", message('OpenDrawerBtn'));
       $(".closebtn").attr("data-original-title", message('CloseButton'));
@@ -1187,15 +1220,17 @@
         $bar.find("a[rel=tooltip]").not(".document-title a[rel=tooltip]").tooltip();
       }
       var $pathElem = $bar.find(".document-path");
-      // folder and document names are shown as text, each folder followed by an arrow
-      var $folderElem = $("<span class='folder'></span>");
-      pathFolders.forEach(function(folder, index) {
-        if (index > 0) {
-          $folderElem.append("<i class='uiIconArrowRight'></i>");
-        }
-        $folderElem.append(document.createTextNode(folder));
-      });
-      $pathElem.append($folderElem).append(" <i class='uiIconArrowRight'></i> ");
+      if (showFolder) {
+        // folder and document names are shown as text, each folder followed by an arrow
+        var $folderElem = $("<span class='folder'></span>");
+        pathFolders.forEach(function(folder, index) {
+          if (index > 0) {
+            $folderElem.append("<i class='uiIconArrowRight'></i>");
+          }
+          $folderElem.append(document.createTextNode(folder));
+        });
+        $pathElem.append($folderElem).append(" <i class='uiIconArrowRight'></i> ");
+      }
 
       var $titleElem = $bar.find(".document-title a");
       $titleElem.append($("<span class='editable-title'></span>").text(title + " ").append("<i class='uiIconPencilEdit'></i> "));

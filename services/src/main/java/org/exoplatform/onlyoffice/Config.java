@@ -59,6 +59,18 @@ public class Config implements Externalizable {
   /** The Constant EMPTY. */
   protected static final String           EMPTY           = "".intern();
 
+  /** The subject of the token that signs a configuration. */
+  private static final String             JWT_SUBJECT              = "exo-onlyoffice";
+
+  /** The claim of the token that holds the document. */
+  private static final String             JWT_CLAIM_DOCUMENT       = "document";
+
+  /** The claim of the token that holds the editor configuration. */
+  private static final String             JWT_CLAIM_EDITOR_CONFIG  = "editorConfig";
+
+  /** The claim of the token that holds the document type. */
+  private static final String             JWT_CLAIM_DOCUMENT_TYPE  = "documentType";
+
   protected Long databaseId;
 
   public Long getDatabaseId() {
@@ -145,6 +157,8 @@ public class Config implements Externalizable {
     protected String       userId, name;
     
     protected boolean      canAccessDocumentLocation;
+
+    protected boolean      sharedWithUser;
   
     protected boolean      allowEdition = true;
 
@@ -202,6 +216,10 @@ public class Config implements Externalizable {
     }
 
     public Builder explorerUri(String url) {
+      if (url == null) {
+        this.explorerUri = null;
+        return this;
+      }
       try {
         this.explorerUri(new URI(url));
       } catch (URISyntaxException e) {
@@ -447,6 +465,19 @@ public class Config implements Externalizable {
     }
 
     /**
+     * Sets whether the document is shared with the user by name, so that the
+     * editor's back button takes a user who cannot browse its folder to their
+     * Shared folder.
+     *
+     * @param shared true when the document is shared with the user
+     * @return the builder
+     */
+    public Builder sharedWithUser(boolean shared) {
+      this.sharedWithUser = shared;
+      return this;
+    }
+
+    /**
      * Download url.
      *
      * @param downloadUrl the download url
@@ -521,13 +552,14 @@ public class Config implements Externalizable {
                                  docId,
                                  document,
                                  editor);
+      config.sharedWithUser = this.sharedWithUser;
       SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
       if (signingKey != null) {
         String jwtToken = Jwts.builder()
-                              .setSubject("exo-onlyoffice")
-                              .claim("document", document)
-                              .claim("editorConfig", editor)
-                              .claim("documentType", documentType)
+                              .setSubject(JWT_SUBJECT)
+                              .claim(JWT_CLAIM_DOCUMENT, document)
+                              .claim(JWT_CLAIM_EDITOR_CONFIG, editor)
+                              .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
                               .signWith(signingKey)
                               .compact();
         config.setToken(jwtToken);
@@ -815,6 +847,24 @@ public class Config implements Externalizable {
      */
     public Document withPermissions(Permissions newPermissions) {
       return new Document(key, fileType, title, url, info, newPermissions);
+    }
+
+    /**
+     * Gives a copy of this document whose info does not name the parent
+     * folder. A document with no folder in its info is returned as is.
+     *
+     * @return a document that does not reveal the parent folder
+     */
+    protected Document withoutFolder() {
+      if (info == null || info.folder == null) {
+        return this;
+      }
+      return new Document(key,
+                          fileType,
+                          title,
+                          url,
+                          new Info(info.owner, info.uploaded, OnlyofficeEditorServiceImpl.HIDDEN_FOLDER),
+                          permissions);
     }
   }
 
@@ -1188,6 +1238,12 @@ public class Config implements Externalizable {
   private String backTo;
 
   /**
+   * Whether the document is shared by name with the user this configuration
+   * was made for.
+   */
+  private boolean sharedWithUser;
+
+  /**
    * Instantiates a new config for use with {@link Externalizable} methods. User
    * by serialization.
    */
@@ -1490,7 +1546,7 @@ public class Config implements Externalizable {
    * @return the explorerUrl
    */
   public String getExplorerUrl() {
-    return explorerUri.toString();
+    return explorerUri == null ? null : explorerUri.toString();
   }
 
   /**
@@ -1648,6 +1704,210 @@ public class Config implements Externalizable {
   }
 
   /**
+   * Tells whether the document is shared by name with the user this
+   * configuration was made for: the editor's back button then takes a user who
+   * cannot browse the document's folder to their Shared folder, rather than to
+   * the restricted page.
+   *
+   * @return true when the document is shared with the user
+   */
+  public Boolean isSharedWithUser() {
+    return sharedWithUser;
+  }
+
+  /**
+   * Sets whether the document is shared by name with the user this
+   * configuration was made for.
+   *
+   * @param sharedWithUser true when the document is shared with the user
+   */
+  public void setSharedWithUser(boolean sharedWithUser) {
+    this.sharedWithUser = sharedWithUser;
+  }
+
+  /**
+   * Create a copy of a viewer configuration for a visitor without an account,
+   * without its path field and its explorer page link. Its download link is the
+   * one that names the document by its id, which a visitor uses with the
+   * anonymous read right that shows it the document.
+   *
+   * @return {@link Config} an instance of config similar to this viewer
+   *         configuration but without its path field and its explorer page
+   *         link
+   */
+  public Config forVisitor() {
+    return copyWithout(idDownloadUrl(), null);
+  }
+
+  /**
+   * Create a copy of a viewer configuration for a signed-in user who cannot
+   * browse the folder of the document, without its path field and its
+   * explorer page link. Its download link is the one that names the document
+   * by its id.
+   *
+   * @return {@link Config} an instance of config similar to this viewer
+   *         configuration but without its path field and its explorer page
+   *         link
+   */
+  public Config forReaderWithoutLocation() {
+    return copyWithout(idDownloadUrl(), null).withoutFolder(null);
+  }
+
+  private String idDownloadUrl() {
+    return downloadUrl == null || platformRestUrl == null ? null
+                                                          : new StringBuilder(platformRestUrl).append("/onlyoffice/editor/download/")
+                                                                                              .append(workspace)
+                                                                                              .append('/')
+                                                                                              .append(docId)
+                                                                                              .toString();
+  }
+
+  /**
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document: the folder is replaced by the hidden folder
+   * mark. The token is signed again over the changed document when a secret is
+   * given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret) {
+    return withoutFolder(documentserverSecret, null);
+  }
+
+  /**
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document, and whose display path is the given one,
+   * computed for the user it is given to (so it names no folder the user
+   * cannot browse). The token is signed again over the changed document when a
+   * secret is given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @param displayPath the display path of the user, <code>null</code> to keep
+   *          the one of this configuration
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret, String displayPath) {
+    return withoutFolder(documentserverSecret, displayPath, null);
+  }
+
+  /**
+   * Create a copy of this configuration whose document info does not name the
+   * parent folder of the document, and whose display path and drive are the
+   * given ones, computed for the user it is given to (so they name no folder,
+   * space or group the user cannot browse). The token is signed again over the
+   * changed document when a secret is given.
+   *
+   * @param documentserverSecret the document server secret, <code>null</code>
+   *          or blank to keep the token as it is
+   * @param displayPath the display path of the user, <code>null</code> to keep
+   *          the one of this configuration
+   * @param drive the drive of the user, empty when the user is not told the
+   *          drive, <code>null</code> to keep the one of this configuration
+   * @return {@link Config} a copy that does not reveal the parent folder
+   */
+  public Config withoutFolder(String documentserverSecret, String displayPath, String drive) {
+    EditorPage page = editorPage;
+    if (editorPage != null && (displayPath != null || drive != null)) {
+      page = new EditorPage(editorPage.getComment(),
+                            editorPage.getRenameAllowed(),
+                            displayPath != null ? displayPath : editorPage.getDisplayPath(),
+                            editorPage.getLastModifier(),
+                            editorPage.getLastModified(),
+                            drive != null ? drive : editorPage.getDrive());
+    }
+    Document hiddenDocument = document.withoutFolder();
+    Config config = new Config(documentserverUrl,
+                               platformRestUrl,
+                               editorUrl,
+                               explorerUri,
+                               documentType,
+                               workspace,
+                               path,
+                               downloadUrl,
+                               page,
+                               isActivity,
+                               docId,
+                               hiddenDocument,
+                               editorConfig);
+    config.token = token;
+    config.backTo = backTo;
+    config.sharedWithUser = sharedWithUser;
+    SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
+    if (signingKey != null) {
+      config.token = Jwts.builder()
+                         .setSubject(JWT_SUBJECT)
+                         .claim(JWT_CLAIM_DOCUMENT, hiddenDocument)
+                         .claim(JWT_CLAIM_EDITOR_CONFIG, editorConfig)
+                         .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
+                         .signWith(signingKey)
+                         .compact();
+    }
+    return config;
+  }
+
+  /**
+   * Tells whether the folder of the document cannot be browsed by the user
+   * this configuration was created for.
+   *
+   * @return true when the folder cannot be browsed
+   */
+  public boolean restrictsDocumentLocation() {
+    return editorConfig == null || !editorConfig.isCanAccessDocumentLocation();
+  }
+
+  /**
+   * Gives the configuration a viewer of a document may receive: without its
+   * path field and explorer page link, and with the download link that names
+   * the document by its id, for a visitor without an account and for a user
+   * who cannot browse the folder of the document; as created otherwise.
+   *
+   * @param config the viewer configuration as created
+   * @param remoteUser the user name, null for a visitor without an account
+   * @return {@link Config} the configuration to give to the viewer
+   */
+  public static Config forViewer(Config config, String remoteUser) {
+    if (remoteUser == null) {
+      return config.forVisitor();
+    }
+    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+  }
+
+  /**
+   * Gives the configuration an editor of a document may receive: without its
+   * path field and explorer page link for a user who cannot browse the folder
+   * of the document, as created otherwise.
+   *
+   * @param config the editor configuration as created
+   * @return {@link Config} the configuration to give to the editor page
+   */
+  public static Config forEditor(Config config) {
+    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+  }
+
+  private Config copyWithout(String keptDownloadUrl, URI keptExplorerUri) {
+    Config config = new Config(documentserverUrl,
+                               platformRestUrl,
+                               editorUrl,
+                               keptExplorerUri,
+                               documentType,
+                               workspace,
+                               null,
+                               keptDownloadUrl,
+                               editorPage,
+                               isActivity,
+                               docId,
+                               document,
+                               editorConfig);
+    config.token = token;
+    config.backTo = backTo;
+    config.sharedWithUser = sharedWithUser;
+    return config;
+  }
+
+  /**
    * Create a copy of this editor but for another given user.
    * 
    * @param id {@link String}
@@ -1676,10 +1936,10 @@ public class Config implements Externalizable {
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
       String jwtToken = Jwts.builder()
-                            .setSubject("exo-onlyoffice")
-                            .claim("document", userDocument)
-                            .claim("editorConfig", userEditor)
-                            .claim("documentType", documentType)
+                            .setSubject(JWT_SUBJECT)
+                            .claim(JWT_CLAIM_DOCUMENT, userDocument)
+                            .claim(JWT_CLAIM_EDITOR_CONFIG, userEditor)
+                            .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
                             .signWith(signingKey)
                             .compact();
       config.setToken(jwtToken);
