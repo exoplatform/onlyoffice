@@ -16,6 +16,8 @@
  */
 package org.exoplatform.onlyoffice;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -57,6 +59,9 @@ public class DocumentServerTokens {
   private static final String URL_CLAIM = "url";
 
   private static final String TOKEN_FIELD = "token";
+
+  /** The segments of the content endpoint's path that precede its user and key. */
+  private static final String[] CONTENT_PATH = { "onlyoffice", "editor", "content" };
 
   private final SecretKey signingKey;
 
@@ -121,7 +126,11 @@ public class DocumentServerTokens {
   }
 
   /**
-   * Validates a token the Document Server sent to an addon endpoint.
+   * Validates a token the Document Server sent to an addon endpoint, that
+   * names its document by {@code payload.key}. A download token that names the
+   * file it fetches by URL, as the Document Server's own do, is not accepted
+   * here: it is bound to a user and a document by
+   * {@link #validateDownload(String, String, String)}.
    *
    * @param token the token, may be null
    * @param key the document key the endpoint was called for, may be null
@@ -130,21 +139,45 @@ public class DocumentServerTokens {
    *          body the addon acts on, is validated by
    *          {@link #validateCallback(String, String, String)}
    * @return true when the token is signed with the secret, carries an expiry
-   *         not yet reached and the expected purpose, and is for that key: for a callback its
-   *         {@code payload.key} equals the key; for a download its
-   *         {@code payload.key} equals the key or its {@code payload.url} ends
-   *         with it
+   *         not yet reached and the expected purpose, and its
+   *         {@code payload.key} equals the key
    */
   public boolean validate(String token, String key, DocumentServerOperation expected) {
     Map<?, ?> payload = payload(token, key, expected);
+    return payload != null && payload.containsKey(KEY_CLAIM) && key.equals(String.valueOf(payload.get(KEY_CLAIM)));
+  }
+
+  /**
+   * Validates the token the Document Server sent to the content endpoint,
+   * {@code /onlyoffice/editor/content/{userId}/{key}}.
+   *
+   * @param token the token, may be null
+   * @param userId the user of the endpoint's path, may be null
+   * @param key the document key of the endpoint's path, may be null
+   * @return true when the token is signed with the secret, carries an expiry
+   *         not yet reached and the download purpose, and either its
+   *         {@code payload.key} equals the key (the tokens the addon signs for
+   *         the files it stages), or its {@code payload.url} is the content URL
+   *         of that user and key: the last five segments of its path are
+   *         {@code onlyoffice/editor/content/<userId>/<key>}, the user and the
+   *         key percent-decoded. Whatever precedes them (the portal and REST
+   *         contexts, a proxy's prefix), the host and the query are not
+   *         compared: a URL for another user, another key or another endpoint
+   *         is refused, one that merely ends with the key included
+   */
+  public boolean validateDownload(String token, String userId, String key) {
+    Map<?, ?> payload = payload(token, key, DocumentServerOperation.DOWNLOAD);
     if (payload == null) {
       return false;
     }
     if (payload.containsKey(KEY_CLAIM)) {
       return key.equals(String.valueOf(payload.get(KEY_CLAIM)));
     }
-    return expected == DocumentServerOperation.DOWNLOAD && payload.containsKey(URL_CLAIM)
-        && String.valueOf(payload.get(URL_CLAIM)).endsWith(key);
+    if (userId != null && payload.get(URL_CLAIM) instanceof String url && isContentUrl(url, userId, key)) {
+      return true;
+    }
+    logger.debug("Document Server token refused for key {}: its URL is not the content URL of user {}", key, userId);
+    return false;
   }
 
   /**
@@ -209,6 +242,46 @@ public class DocumentServerTokens {
       return null;
     }
     return claims.get(PAYLOAD_CLAIM) instanceof Map<?, ?> payload ? payload : null;
+  }
+
+  /**
+   * @param url the URL a download token was signed for
+   * @param userId the user of the content endpoint's path
+   * @param key the document key of the content endpoint's path
+   * @return whether the path of the URL ends with the content endpoint's
+   *         segments for that user and key, the segments of the path split
+   *         before being percent-decoded, so that an encoded {@code /} stays
+   *         inside its segment
+   */
+  static boolean isContentUrl(String url, String userId, String key) {
+    String rawPath;
+    try {
+      URI uri = new URI(url);
+      rawPath = uri.isAbsolute() ? uri.getRawPath() : null;
+    } catch (URISyntaxException _) {
+      return false;
+    }
+    if (rawPath == null) {
+      return false;
+    }
+    String[] segments = rawPath.split("/", -1);
+    int last = segments.length - 1;
+    // the path of an absolute URL starts with "/": a first, empty segment
+    // stands before the five of the endpoint
+    return last >= CONTENT_PATH.length + 2
+        && segments[last - 4].equals(CONTENT_PATH[0])
+        && segments[last - 3].equals(CONTENT_PATH[1])
+        && segments[last - 2].equals(CONTENT_PATH[2])
+        && userId.equals(decode(segments[last - 1]))
+        && key.equals(decode(segments[last]));
+  }
+
+  private static String decode(String segment) {
+    try {
+      return new URI("/" + segment).getPath().substring(1);
+    } catch (URISyntaxException _) {
+      return null;
+    }
   }
 
   /**

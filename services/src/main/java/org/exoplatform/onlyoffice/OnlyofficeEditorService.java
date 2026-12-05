@@ -394,6 +394,12 @@ public interface OnlyofficeEditorService {
    * the given purpose. A token without a usable secret, unsigned, expired, of
    * another purpose or for another document key is refused.
    *
+   * A token that names its document by {@code payload.key} is accepted. A
+   * download token that names the file it fetches by URL, as the Document
+   * Server's own do, is not accepted here: the content endpoint validates it
+   * with {@link #validateDownloadToken(String, String, String)}, which binds it
+   * to the user and key of the request's path.
+   *
    * @param token the token, may be null
    * @param key the document key the endpoint was called for
    * @param operation the purpose of the endpoint,
@@ -403,6 +409,22 @@ public interface OnlyofficeEditorService {
    * @return true, if the token is valid for that purpose and key
    */
   boolean validateToken(String token, String key, DocumentServerOperation operation);
+
+  /**
+   * Validates the JWT token received from the document server on the content
+   * endpoint, {@code /onlyoffice/editor/content/{userId}/{key}}. A token
+   * without a usable secret, unsigned, expired or of another purpose is
+   * refused, and so is a token signed for the URL of another user, of another
+   * document key or of another endpoint, even one whose URL ends with the key:
+   * the last segments of the path of the URL it names are those of this
+   * endpoint for that user and key. The host is not compared.
+   *
+   * @param token the token, may be null
+   * @param userId the user of the endpoint's path
+   * @param key the document key of the endpoint's path
+   * @return true, if the token is a valid download token for that user and key
+   */
+  boolean validateDownloadToken(String token, String userId, String key);
 
   /**
    * Validates a save or status callback received from the document server:

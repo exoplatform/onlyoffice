@@ -54,6 +54,9 @@ public class AbstractResourceTest extends BaseCommonsTestCase {
   /** The onlyoffice editor service. */
   protected OnlyofficeEditorService onlyofficeEditorService;
 
+  /** The id of the document {@link #createTestDocument} created last. */
+  protected String                  testDocumentId;
+
   /** The jcr service. */
   protected RepositoryService       jcrService;
 
@@ -146,6 +149,7 @@ public class AbstractResourceTest extends BaseCommonsTestCase {
     contentNode.setProperty("jcr:data", content);
     session.save();
     String docId = onlyofficeEditorService.initDocument(node);
+    testDocumentId = docId;
     Config config = onlyofficeEditorService.createEditor("http", "localhost", 8080, user, null, docId, OnlyofficeEditorService.EDIT_MODE);
     return config != null ? config.getDocument().getKey() : null;
   }

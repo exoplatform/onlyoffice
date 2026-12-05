@@ -506,6 +506,44 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   }
 
   /**
+   * The content is served only for the document key of a config: another key
+   * than the config's own is answered as an unknown key, for an editor's
+   * config and for a viewer's.
+   */
+  @Test
+  public void testGetContentIsServedOnlyForTheDocumentKey() throws Exception {
+    // Given
+    startSessionAs(USER_USERNAME);
+    Node node = createDocument("Test Document.docx", "nt:file", "testContent", true);
+    Node viewed = createDocument("Viewed Document.docx", "nt:file", "viewedContent", true);
+
+    // When
+    Config editor = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+    Config viewer = editorService.createViewer("http", "127.0.0.1", 8080, USER_USERNAME, null, viewed.getUUID());
+
+    // Then
+    try {
+      onlyofficeEditorService.cachedEditorConfigStorage.getConfigsByDocId(node.getUUID());
+      assertNotNull(onlyofficeEditorService.cachedEditorConfigStorage.getConfigsByKey(node.getUUID()));
+      assertNotNull(onlyofficeEditorService.cachedEditorConfigStorage.getConfigsByKey(node.getUUID()).get(USER_USERNAME));
+      assertNotNull(viewerCacheOf(viewed.getUUID()).get(USER_USERNAME));
+      assertEquals("testContent", IOUtils.toString(editorService.getContent(USER_USERNAME, editor.getDocument().getKey()).getData(), "UTF-8"));
+      assertEquals("viewedContent", IOUtils.toString(editorService.getContent(USER_USERNAME, viewer.getDocument().getKey()).getData(), "UTF-8"));
+      for (String documentId : new String[] { node.getUUID(), viewed.getUUID() }) {
+        try {
+          editorService.getContent(USER_USERNAME, documentId);
+          fail("Content served for the key " + documentId);
+        } catch (BadParameterException e) {
+          assertEquals("File key not found " + documentId, e.getMessage());
+        }
+      }
+    } finally {
+      node.remove();
+      viewed.remove();
+    }
+  }
+
+  /**
    * Test get content when file key not found
    */
   @Test
@@ -1715,12 +1753,20 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
     String key = config.getDocument().getKey();
 
     String callback = signedToken(Map.of("key", key), "callback", SECRET_KEY);
-    String download = signedToken(Map.of("url", "http://127.0.0.1:8080/editor/" + key), "download", SECRET_KEY);
+    String download = signedToken(Map.of("key", key), "download", SECRET_KEY);
+    String downloadByUrl = signedToken(Map.of("url", config.getDocument().getUrl()), "download", SECRET_KEY);
 
     assertTrue(editorService.validateToken(callback, key, DocumentServerOperation.CALLBACK));
     assertFalse(editorService.validateToken(callback, key, DocumentServerOperation.DOWNLOAD));
     assertTrue(editorService.validateToken(download, key, DocumentServerOperation.DOWNLOAD));
     assertFalse(editorService.validateToken(download, key, DocumentServerOperation.CALLBACK));
+    // a download token naming the file by URL is bound to the user and key of the content URL
+    assertFalse(editorService.validateToken(downloadByUrl, key, DocumentServerOperation.DOWNLOAD));
+    assertTrue(editorService.validateDownloadToken(downloadByUrl, USER_USERNAME, key));
+    assertFalse(editorService.validateDownloadToken(downloadByUrl, "another-user", key));
+    assertFalse(editorService.validateDownloadToken(downloadByUrl, USER_USERNAME, "another-key"));
+    assertTrue(editorService.validateDownloadToken(download, "another-user", key));
+    assertFalse(editorService.validateDownloadToken(callback, USER_USERNAME, key));
     assertFalse(editorService.validateToken(signedToken(Map.of("key", key), "callback", "WRONG-SECRET-KEY-hwExSQoSe97tw8gyYNhqnM1biHb"),
                                             key,
                                             DocumentServerOperation.CALLBACK));
@@ -1744,6 +1790,51 @@ public class OnlyofficeEditorServiceTest extends BaseCommonsTestCase {
   public void testTheCommandServiceUrlIsTheOneProxiesRoute() {
     String commandServiceUrl = ((OnlyofficeEditorServiceImpl) editorService).commandServiceUrl;
     assertTrue(commandServiceUrl, commandServiceUrl.endsWith("/coauthoring/CommandService.ashx"));
+  }
+
+  /**
+   * The content URLs the service builds are accepted for their user and key
+   * and for no other: an editor's, the copy another user gets of it, and an
+   * anonymous visitor's viewer, whose user is {@code null}.
+   */
+  @Test
+  public void testTheContentUrlsTheServiceBuildsOpenTheirUserAndKeyOnly() throws Exception {
+    startSessionAs(USER_USERNAME);
+    Node node = createDocument("Test Document.docx", "nt:file", "testContent", true);
+    Node viewed = createDocument("Anonymous Viewed Document.docx", "nt:file", "viewedContent", false);
+    Config own = editorService.createEditor("http", "127.0.0.1", 8080, USER_USERNAME, null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+    Config copy = editorService.createEditor("http", "127.0.0.1", 8080, "root", null, node.getUUID(), OnlyofficeEditorService.EDIT_MODE);
+    startAnonymousSession();
+    Config viewer = editorService.createViewer("http", "127.0.0.1", 8080, null, null, viewed.getUUID());
+
+    try {
+      String key = own.getDocument().getKey();
+      assertEquals(key, copy.getDocument().getKey());
+      assertTrue(own.getDocument().getUrl().endsWith("/onlyoffice/editor/content/" + USER_USERNAME + "/" + key));
+      assertTrue(copy.getDocument().getUrl().endsWith("/onlyoffice/editor/content/root/" + key));
+      assertTrue(viewer.getDocument().getUrl().endsWith("/onlyoffice/editor/content/null/" + viewer.getDocument().getKey()));
+      assertDownloadedBy(own, USER_USERNAME, "root");
+      assertDownloadedBy(copy, "root", USER_USERNAME);
+      assertDownloadedBy(editorService.getEditor("root", copy.getWorkspace(), copy.getPath()), "root", USER_USERNAME);
+      assertDownloadedBy(viewer, "null", USER_USERNAME);
+    } finally {
+      node.remove();
+      viewed.remove();
+    }
+  }
+
+  private Map<String, Config> viewerCacheOf(String id) {
+    return onlyofficeEditorService.viewerCache.get(id);
+  }
+
+  private void assertDownloadedBy(Config config, String user, String anotherUser) {
+    String key = config.getDocument().getKey();
+    String token = DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT)
+                                        .downloadToken(config.getDocument().getUrl(), SECRET_KEY);
+
+    assertTrue(config.getDocument().getUrl(), editorService.validateDownloadToken(token, user, key));
+    assertFalse(config.getDocument().getUrl(), editorService.validateDownloadToken(token, anotherUser, key));
+    assertFalse(config.getDocument().getUrl(), editorService.validateDownloadToken(token, user, key + "0"));
   }
 
   private static String signedToken(Map<String, Object> payload, String operation, String secret) {
