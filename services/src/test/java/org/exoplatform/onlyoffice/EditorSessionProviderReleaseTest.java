@@ -50,6 +50,7 @@ import org.junit.Test;
 import org.mockito.MockedConstruction;
 
 import org.exoplatform.onlyoffice.jpa.storage.cache.CachedEditorConfigStorage;
+import org.exoplatform.services.cms.documents.TrashService;
 import org.exoplatform.services.jcr.ext.app.SessionProviderService;
 import org.exoplatform.services.jcr.impl.core.NodeImpl;
 import org.exoplatform.services.jcr.impl.core.SessionImpl;
@@ -92,6 +93,7 @@ public class EditorSessionProviderReleaseTest {
     service = mock(OnlyofficeEditorServiceImpl.class, CALLS_REAL_METHODS);
     set("sessionProviders", providers);
     set("docBuilderAssets", new ConcurrentHashMap<>());
+    set("trashService", mock(TrashService.class));
     doReturn(new Identity(USER)).when(service).userIdentity(USER);
     created = mockConstruction(SessionProvider.class);
   }
@@ -151,7 +153,7 @@ public class EditorSessionProviderReleaseTest {
     when(status.getUserId()).thenReturn(USER);
     doNothing().when(service).validateUser(eq(USER), any());
     doReturn(false).when(service).isSupersededKey(config);
-    doThrow(new RepositoryException("gone")).when(service).getDocumentById("collaboration", "uuid");
+    doThrow(new RepositoryException("gone")).when(service).findDocumentById("collaboration", "uuid");
 
     assertThrows(RepositoryException.class, () -> service.download(status));
 
