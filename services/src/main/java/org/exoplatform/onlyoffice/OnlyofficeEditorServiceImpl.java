@@ -1823,7 +1823,12 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       workspace = jcrService.getCurrentRepository().getConfiguration().getDefaultWorkspaceName();
     }
     try {
-      return node(workspace, path);
+      Node node = node(workspace, path);
+      if (node != null && isHiddenInTrash(node)) {
+        // the finder follows a shortcut to its document, which may be in the trash: answered as nothing found
+        return null;
+      }
+      return node;
     } catch (ItemNotFoundException e) {
       if (LOG.isDebugEnabled()) {
         LOG.debug("The node is not found. Workspace: {}, path: {}", workspace, path);

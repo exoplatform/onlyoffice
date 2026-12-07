@@ -21,10 +21,12 @@ package org.exoplatform.onlyoffice;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -42,6 +44,9 @@ import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Field;
+import java.net.URI;
+import java.util.ListResourceBundle;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -61,6 +66,8 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.MockedConstruction;
 
+import org.exoplatform.onlyoffice.cometd.CometdOnlyofficeService;
+import org.exoplatform.onlyoffice.documents.OnlyofficeDocumentEditorPlugin;
 import org.exoplatform.onlyoffice.jcr.CMSNodeFinder;
 import org.exoplatform.onlyoffice.jpa.storage.cache.CachedEditorConfigStorage;
 import org.exoplatform.services.cms.documents.TrashService;
@@ -69,6 +76,7 @@ import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.ext.app.SessionProviderService;
 import org.exoplatform.services.jcr.ext.hierarchy.NodeHierarchyCreator;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
+import org.exoplatform.services.resources.ResourceBundleService;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.MembershipEntry;
@@ -91,6 +99,10 @@ public class TrashedDocumentReadTest {
 
   private static final String                    MISSING_PATH = "/Users/john/Private/missing.docx";
 
+  private static final String                    SHORTCUT_PATH = "/Users/john/Private/shortcut.docx";
+
+  private static final String                    SHORTCUT_ID = "shortcutId";
+
   private static final Identity                  MEMBER    = new Identity(USER);
 
   private static final Identity                  ADMINISTRATOR =
@@ -107,6 +119,8 @@ public class TrashedDocumentReadTest {
   private Node                                   node;
 
   private MockedConstruction<SessionProvider>    created;
+
+  private LinkManager                            linkManager;
 
   @Before
   public void setUp() throws Exception {
@@ -371,6 +385,121 @@ public class TrashedDocumentReadTest {
     verify(file).addMixin("mix:referenceable");
   }
 
+  /**
+   * The finder follows a shortcut to its document, so the document a shortcut
+   * left outside the trash leads to is tested as a document found by its path is.
+   */
+  @Test
+  public void aShortcutToADocumentInTheTrashIsAnsweredAsNothingFoundToAUserWhoIsNotAnAdministrator() throws Exception {
+    Node trashed = mock(Node.class);
+    shortcutTo(trashed);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+
+    assertNull(service.getDocument(WORKSPACE, SHORTCUT_PATH));
+  }
+
+  @Test
+  public void aShortcutToADocumentInTheTrashIsAnsweredAsAShortcutToADocumentThatDoesNotExist() throws Exception {
+    Node trashed = mock(Node.class);
+    shortcutTo(trashed);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+    Object ofTheTrash = service.getDocument(WORKSPACE, SHORTCUT_PATH);
+    when(linkManager.getTarget(any(Node.class))).thenThrow(new ItemNotFoundException("gone"));
+    Object ofAMissingDocument = service.getDocument(WORKSPACE, SHORTCUT_PATH);
+
+    assertNull(ofAMissingDocument);
+    assertEquals(ofAMissingDocument, ofTheTrash);
+  }
+
+  @Test
+  public void aShortcutToADocumentThatCannotBeTestedForTheTrashIsAnsweredAsNothingFound() throws Exception {
+    Node untested = mock(Node.class);
+    shortcutTo(untested);
+    when(trashService.isInTrash(untested)).thenThrow(new RepositoryException("down"));
+
+    assertNull(service.getDocument(WORKSPACE, SHORTCUT_PATH));
+  }
+
+  @Test
+  public void aShortcutToADocumentInTheTrashIsFollowedForAPlatformAdministrator() throws Exception {
+    Node trashed = mock(Node.class);
+    shortcutTo(trashed);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+    ConversationState.setCurrent(new ConversationState(ADMINISTRATOR));
+
+    assertSame(trashed, service.getDocument(WORKSPACE, SHORTCUT_PATH));
+  }
+
+  @Test
+  public void aShortcutToADocumentOutsideTheTrashIsFollowedForAnyUser() throws Exception {
+    Node document = mock(Node.class);
+    shortcutTo(document);
+
+    assertSame(document, service.getDocument(WORKSPACE, SHORTCUT_PATH));
+  }
+
+  @Test
+  public void aPathInTheTrashIsAnsweredAsNothingFoundToAUserWhoIsNotAnAdministrator() throws Exception {
+    Node trashed = nodeAtPath(TRASHED_PATH);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+
+    assertNull(service.getDocument(WORKSPACE, TRASHED_PATH));
+  }
+
+  @Test
+  public void aPathInTheTrashIsFoundByAPlatformAdministrator() throws Exception {
+    Node trashed = nodeAtPath(TRASHED_PATH);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+    ConversationState.setCurrent(new ConversationState(ADMINISTRATOR));
+
+    assertSame(trashed, service.getDocument(WORKSPACE, TRASHED_PATH));
+  }
+
+  @Test
+  public void aPathOutsideTheTrashIsFoundByAnyUser() throws Exception {
+    Node file = nodeAtPath(TRASHED_PATH);
+
+    assertSame(file, service.getDocument(WORKSPACE, TRASHED_PATH));
+  }
+
+  /**
+   * The preview of a document, asked for by the id of a shortcut that outlives
+   * its document sent to the trash, initialises nothing and gives no settings.
+   */
+  @Test
+  public void thePreviewThroughAShortcutToADocumentInTheTrashGivesNothingAndWritesNothingToAUserWhoIsNotAnAdministrator()
+                                                                                                                      throws Exception {
+    Node trashed = documentOfAShortcutInTheTrash();
+    OnlyofficeDocumentEditorPlugin plugin = plugin();
+
+    assertNull(plugin.initPreview(SHORTCUT_ID, WORKSPACE, URI.create("http://localhost:8080/portal"), Locale.ENGLISH));
+
+    verify(trashed, never()).addMixin(anyString());
+    verify(trashed, never()).save();
+  }
+
+  @Test
+  public void thePreviewThroughAShortcutToADocumentInTheTrashIsGivenToAPlatformAdministrator() throws Exception {
+    documentOfAShortcutInTheTrash();
+    ConversationState.setCurrent(new ConversationState(ADMINISTRATOR));
+
+    assertNotNull(plugin().initPreview(SHORTCUT_ID, WORKSPACE, URI.create("http://localhost:8080/portal"), Locale.ENGLISH));
+  }
+
+  @Test
+  public void theActivityOfAShortcutToADocumentInTheTrashWritesNothingForAUserWhoIsNotAnAdministrator() throws Exception {
+    Node trashed = documentOfAShortcutInTheTrash();
+    OnlyofficeDocumentEditorPlugin plugin = plugin();
+
+    try {
+      plugin.initActivity(SHORTCUT_ID, WORKSPACE, "activityId");
+    } finally {
+      // a document that is initialised goes on to need a portal request: the write is what is checked
+      verify(trashed, never()).addMixin(anyString());
+      verify(trashed, never()).save();
+    }
+  }
+
   /** The id a path is initialised with; a path answered as a missing one is a failed assertion. */
   private String initialised(String path) throws Exception {
     try {
@@ -411,6 +540,68 @@ public class TrashedDocumentReadTest {
                                     mock(SessionProviderService.class),
                                     mock(NodeHierarchyCreator.class)));
     return file;
+  }
+
+  /**
+   * A shortcut found by its path, which the platform's own finder follows to
+   * the given document.
+   */
+  private Node shortcutTo(Node document) throws Exception {
+    Session session = mock(Session.class, RETURNS_DEEP_STUBS);
+    Node shortcut = mock(Node.class);
+    linkManager = mock(LinkManager.class);
+    when(session.getWorkspace().getName()).thenReturn(WORKSPACE);
+    when(session.itemExists(SHORTCUT_PATH)).thenReturn(true);
+    when(session.getItem(SHORTCUT_PATH)).thenReturn(shortcut);
+    when(shortcut.getPath()).thenReturn(SHORTCUT_PATH);
+    when(shortcut.getSession()).thenReturn(session);
+    when(shortcut.isNodeType("exo:symlink")).thenReturn(true);
+    when(linkManager.isLink(shortcut)).thenReturn(true);
+    when(linkManager.getTarget(shortcut)).thenReturn(document);
+    when(document.isNode()).thenReturn(true);
+    when(slot.get().getSession(eq(WORKSPACE), any())).thenReturn(session);
+    set("jcrService", mock(RepositoryService.class));
+    set("finder", new CMSNodeFinder(mock(RepositoryService.class),
+                                    linkManager,
+                                    mock(SessionProviderService.class),
+                                    mock(NodeHierarchyCreator.class)));
+    doReturn(shortcut).when(service).nodeByUUID(WORKSPACE, SHORTCUT_ID);
+    return shortcut;
+  }
+
+  /**
+   * The document of a shortcut that is not in the trash, which is: the document
+   * can be edited and previewed, and is the one that holds the writes.
+   */
+  private Node documentOfAShortcutInTheTrash() throws Exception {
+    Node trashed = mock(Node.class);
+    NodeType type = mock(NodeType.class);
+    when(type.getName()).thenReturn("nt:file");
+    when(trashed.getPrimaryNodeType()).thenReturn(type);
+    when(trashed.canAddMixin("mix:referenceable")).thenReturn(true);
+    when(trashed.getUUID()).thenReturn(DOC_ID);
+    shortcutTo(trashed);
+    when(trashService.isInTrash(trashed)).thenReturn(true);
+    doReturn(true).when(service).canEditDocument(trashed);
+    doReturn(true).when(service).isDocumentMimeSupported(trashed);
+    doNothing().when(service).addFilePreferences(eq(trashed), anyString(), anyString());
+    doReturn("http://localhost:8080/portal/editor?docId=" + DOC_ID).when(service)
+                                                                    .getEditorLink(eq(trashed), anyString(), anyString(), anyInt());
+    return trashed;
+  }
+
+  private OnlyofficeDocumentEditorPlugin plugin() {
+    ResourceBundleService bundles = mock(ResourceBundleService.class);
+    when(bundles.getResourceBundle(anyString(), any(Locale.class))).thenReturn(new ListResourceBundle() {
+      @Override
+      protected Object[][] getContents() {
+        return new Object[0][0];
+      }
+    });
+    CometdOnlyofficeService cometd = mock(CometdOnlyofficeService.class);
+    when(cometd.getCometdServerPath()).thenReturn("/cometd");
+    when(cometd.getUserToken(USER)).thenReturn("token");
+    return new OnlyofficeDocumentEditorPlugin(service, bundles, cometd, linkManager);
   }
 
   /** The failure of the content fetch of the editor session, which a node that does not exist makes with the same type. */
