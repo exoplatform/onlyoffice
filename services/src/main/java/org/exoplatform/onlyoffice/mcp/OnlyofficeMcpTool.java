@@ -142,6 +142,15 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                                                           + "Verify the ONLYOFFICE Document Server is installed and running, "
                                                           + "and that the source format is supported for this conversion.";
 
+  /** What a caller gets when the repository refuses the access to a document. */
+  private static final String      ACCESS_REFUSED_MSG = "You are not allowed to access the document %s.";
+
+  /** What a caller gets when the repository fails on a document, whatever the failure. */
+  private static final String      UNREADABLE_MSG     = "The document %s could not be read.";
+
+  /** What a caller gets when the HTML content could not be staged for its conversion. */
+  private static final String      HTML_STAGING_FAILED_MSG = "Could not stage the HTML content for conversion.";
+
   private static final String      HIDDEN_FOLDER_STORE_FAILED_MSG   =
                                                                     "The document cannot be stored next to its source document; "
                                                                         + "pass '%s' to choose a folder you may write to.";
@@ -392,8 +401,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         try {
           onlyofficeEditorService.saveNewVersion(target, out, getCurrentUserName());
         } catch (RepositoryException e) {
-          throw new IllegalStateException("Could not save the modified document %s as a new version: %s".formatted(documentId,
-                                                                                                                   e.getMessage()));
+          throw unreadable(e, documentId);
         }
         return toModelFromNode(target, documentId);
       }
@@ -670,7 +678,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       try {
         pdf = onlyofficeEditorService.convertNodeContentToPdf(node, getCurrentUserName());
       } catch (RepositoryException e) {
-        throw new IllegalStateException("Could not export the document %s as PDF: %s".formatted(documentId, e.getMessage()));
+        throw unreadable(e, documentId);
       }
       if (pdf == null || pdf.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
@@ -712,7 +720,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         throw new IllegalAccessException(("The document %s cannot be opened in the online editor: it is not an editable office "
             + "document, or you do not have edit permission on it.").formatted(documentId));
       } catch (RepositoryException e) {
-        throw new IllegalStateException("Could not build the editor link for document %s: %s".formatted(documentId, e.getMessage()));
+        throw unreadable(e, documentId);
       }
       return new OfficeEditorLinkModel(documentId, nodeTitleOrName(node), link);
     } finally {
@@ -1116,7 +1124,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
         tmpNode = createTempHtmlNode(parent, html, userSession.session());
         converted = onlyofficeEditorService.convertNodeContent(tmpNode, "docx", "html", getCurrentUserName());
       } catch (RepositoryException e) {
-        throw new IllegalStateException("Could not stage the HTML content for conversion: " + e.getMessage());
+        throw repositoryFailure(e, parentFolderId, HTML_STAGING_FAILED_MSG);
       }
       if (converted == null || converted.length == 0) {
         throw new IllegalStateException(CONVERT_FAILED_MSG);
@@ -1373,10 +1381,11 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       try (InputStream in = content.getProperty("jcr:data").getStream()) {
         return in.readAllBytes();
       }
-    } catch (AccessDeniedException e) {
-      throw new IllegalAccessException("You are not allowed to read the content of document %s.".formatted(documentId));
-    } catch (RepositoryException | IOException e) {
-      throw new IllegalStateException("Could not read the content of document %s: %s".formatted(documentId, e.getMessage()));
+    } catch (RepositoryException e) {
+      throw unreadable(e, documentId);
+    } catch (IOException e) {
+      LOG.warn("The content of the document {} could not be read", documentId, e);
+      throw new IllegalStateException(UNREADABLE_MSG.formatted(documentId));
     }
   }
 
@@ -1397,7 +1406,8 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       return new UserSession(provider, session);
     } catch (RepositoryException e) {
       provider.close();
-      throw new IllegalStateException("Could not open a JCR session for the current user: " + e.getMessage());
+      LOG.warn("Could not open a JCR session for the current user", e);
+      throw new IllegalStateException("Could not open a session for the current user, so no document can be accessed.");
     }
   }
 
@@ -1410,8 +1420,44 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     } catch (AccessDeniedException e) {
       throw new IllegalAccessException("You are not allowed to access the document %s.".formatted(documentId));
     } catch (RepositoryException e) {
-      throw new IllegalStateException("Could not resolve the document %s: %s".formatted(documentId, e.getMessage()));
+      throw unreadable(e, documentId);
     }
+  }
+
+  /**
+   * Words a failure of the repository on a document for the caller, who gets
+   * a fixed text: the repository's own message holds internal details and goes
+   * to the server log only.
+   *
+   * @param e the failure of the repository
+   * @param documentId the id of the document it failed on
+   * @return the failure the caller gets, as the document could not be read
+   * @throws IllegalAccessException when the repository refused the access
+   */
+  private IllegalStateException unreadable(RepositoryException e, String documentId) throws IllegalAccessException {
+    return repositoryFailure(e, documentId, UNREADABLE_MSG.formatted(documentId));
+  }
+
+  /**
+   * Words a failure of the repository on a document for the caller, who gets
+   * the refusal for a refused access, and the given text for any other
+   * failure; the repository's own message goes to the server log only.
+   *
+   * @param e the failure of the repository
+   * @param documentId the id of the document it failed on
+   * @param failureMessage what the caller gets for a failure other than a refused access
+   * @return the failure the caller gets
+   * @throws IllegalAccessException when the repository refused the access
+   */
+  private IllegalStateException repositoryFailure(RepositoryException e,
+                                                  String documentId,
+                                                  String failureMessage) throws IllegalAccessException {
+    if (e instanceof AccessDeniedException) {
+      LOG.debug("The access to the document {} was refused", documentId, e);
+      throw new IllegalAccessException(ACCESS_REFUSED_MSG.formatted(documentId));
+    }
+    LOG.warn("The repository failed on the document {}", documentId, e);
+    return new IllegalStateException(failureMessage);
   }
 
   private Node createTempHtmlNode(Node parent, String content, Session session) throws RepositoryException {
@@ -1577,6 +1623,19 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
           + " or __MACOSX), which Documents does not store. Ask the user for another name for the new document, or, when the"
           + " name comes from a source document, to rename that document first.").formatted(entryName));
     }
+    try {
+      return storeContent(parentFolderId, entryName, bytes, showLocation);
+    } catch (IllegalAccessException e) {
+      // the Documents service's own refusal holds internal details: it goes to the log only
+      LOG.debug("The store of a document in the folder {} was refused", parentFolderId, e);
+      throw new IllegalAccessException(ACCESS_REFUSED_MSG.formatted(parentFolderId));
+    }
+  }
+
+  private OfficeDocumentModel storeContent(String parentFolderId,
+                                           String entryName,
+                                           byte[] bytes,
+                                           boolean showLocation) throws IllegalAccessException, ObjectNotFoundException {
     getNode(parentFolderId);
     String ownerId = String.valueOf(getOwnerId(parentFolderId));
     long userIdentityId = getCurrentUserIdentityId();
@@ -1595,7 +1654,8 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     } catch (IllegalAccessException e) {
       throw e;
     } catch (Exception e) {
-      throw new IllegalStateException("Could not store the document '%s': %s".formatted(entryName, e.getMessage()));
+      LOG.warn("The document '{}' could not be stored in the folder {}", entryName, parentFolderId, e);
+      throw new IllegalStateException("Could not store the document '%s'.".formatted(entryName));
     } finally {
       if (uploadId != null) {
         releaseUpload(uploadId);
