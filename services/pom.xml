@@ -196,6 +196,7 @@
             <include>**/**/OnlyofficeMcpToolSpaceScopeTest.java</include>
             <include>**/**/OnlyofficeToolDefinitionSpaceScopeTest.java</include>
             <include>**/**/SpreadsheetCellReaderTest.java</include>
+            <include>**/**/EditorSessionProviderReleaseTest.java</include>
           </includes>
         </configuration>
       </plugin>
