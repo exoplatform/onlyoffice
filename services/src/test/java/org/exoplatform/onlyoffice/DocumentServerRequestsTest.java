@@ -287,12 +287,14 @@ public class DocumentServerRequestsTest {
   /**
    * A reason the Document Server gives by an error code stays told to the
    * caller: only the answers that hold the server's own words are replaced.
+   * The answer is the one ONLYOFFICE Docs 10.0.0.169 gave to a script URL it
+   * could not download, recorded in {@code documentserver-10.0}.
    * Mutants: every failure of the run answered the fixed text.
    */
   @Test
   public void testADocumentBuilderErrorCodeStaysTold() throws Exception {
     OnlyofficeEditorServiceImpl service = service(SECRET);
-    answerDocumentBuilder(200, "{\"error\":-4}");
+    answerDocumentBuilder(200, DocumentServerFixture.answer(DocumentServerFixture.BUILDER_ERROR_DOWNLOAD));
 
     IllegalStateException error = assertThrows(IllegalStateException.class,
                                                () -> service.postDocBuilder(base + "/script", "result.docx"));
