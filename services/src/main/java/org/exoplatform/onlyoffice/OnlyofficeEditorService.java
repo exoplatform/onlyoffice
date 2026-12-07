@@ -313,6 +313,22 @@ public interface OnlyofficeEditorService {
   Node getDocumentById(String workspace, String uuid) throws RepositoryException, DocumentNotFoundException;
 
   /**
+   * Gives the content of a document, or of one of its versions, by its id,
+   * read with the session of the caller, with the name it is downloaded as.
+   *
+   * @param workspace the workspace
+   * @param fileId the id of the document or of one of its versions
+   * @return {@link DocumentContent} the content, with its type and its name
+   * @throws IllegalAccessException when the download is suspended by the
+   *           administrator
+   * @throws OnlyofficeEditorException when the content cannot be read, a
+   *           {@link DocumentNotFoundException} when the document does not
+   *           exist, is not a file, or cannot be read by the caller
+   */
+  DocumentContent getDocumentContent(String workspace,
+                                     String fileId) throws IllegalAccessException, OnlyofficeEditorException;
+
+  /**
    * Builds status object based on params. Obtains the config
    *
    * @param userId the userId
@@ -511,6 +527,20 @@ public interface OnlyofficeEditorService {
    * @throws RepositoryException on a storage error
    */
   void saveNewVersion(Node node, byte[] content, String userId) throws RepositoryException;
+
+  /**
+   * Tells whether the user may be shown the location of the document: the
+   * document is in the user's own personal drive, in a space the user is a
+   * member of, or in the drive of a group the user is a member of. A read right
+   * on the document itself (a direct share, a public document) does not give
+   * its location.
+   *
+   * @param node the document node
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the user can be given the location of the document
+   * @throws RepositoryException when the path of the document cannot be read
+   */
+  boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException;
 
   /**
    * Closes the editor configs a document conversion (a thumbnail, an export)

@@ -30,6 +30,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -65,6 +66,7 @@ import java.util.stream.Collectors;
 import javax.jcr.AccessDeniedException;
 import javax.jcr.Item;
 import javax.jcr.ItemNotFoundException;
+import javax.jcr.NoSuchWorkspaceException;
 import javax.jcr.Node;
 import javax.jcr.PathNotFoundException;
 import javax.jcr.Property;
@@ -126,6 +128,7 @@ import org.exoplatform.services.cms.lock.LockService;
 import org.exoplatform.services.cms.mimetype.DMSMimeTypeResolver;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.access.PermissionType;
+import org.exoplatform.services.jcr.core.ExtendedNode;
 import org.exoplatform.services.jcr.core.ExtendedSession;
 import org.exoplatform.services.jcr.core.nodetype.ExtendedNodeTypeManager;
 import org.exoplatform.services.jcr.core.nodetype.NodeTypeDataManager;
@@ -229,6 +232,9 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
 
   /** The document property holding its last modification date. */
   private static final String              EXO_LAST_MODIFIED_DATE       = "exo:lastModifiedDate";
+
+  /** The property of a frozen node that holds the uuid of its versioned node. */
+  private static final String              JCR_FROZEN_UUID              = "jcr:frozenUuid";
 
   /** The document property marking a version saved by the editor. */
   private static final String              EOO_ONLYOFFICE_VERSION       = "eoo:onlyofficeVersion";
@@ -744,7 +750,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     String path = node.getPath();
 
     // only nt:file are supported for online edition
-    if (!node.isNodeType("nt:file")) {
+    if (!node.isNodeType(NodetypeConstant.NT_FILE)) {
       throw new OnlyofficeEditorException("Document should be a nt:file node: " + nodePath(workspace, path));
     }
     if (!canEditDocument(node)) {
@@ -866,6 +872,16 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       cachedEditorConfigStorage.saveConfig(config.getDocId(),config,false);
 
     }
+    if (!canAccessDocumentLocation(node, userId)) {
+      // the cached configuration is shared by the co-editors: the user gets a
+      // copy that does not name the parent folder, signed again, and the
+      // display path computed for this user; outside the personal drives, the
+      // copy names no drive either, as the drive is a space or a group
+      String drive = node.getPath().startsWith(usersPath) ? null : "";
+      Config userConfig = config.withoutFolder(documentserverSecret, getDisplayPath(node, userId), drive);
+      userConfig.setSharedWithUser(isSharedWithUser(node, userId));
+      return userConfig;
+    }
     return config;
   }
 
@@ -897,7 +913,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // it's path as docId
       docId = initDocument(workspace, docId);
     }
-    Node node = getDocumentById(workspace, docId);
+    Node node;
+    try {
+      node = getDocumentById(workspace, docId);
+    } catch (AccessDeniedException e) {
+      // a document the user may not read is answered as one that does not exist
+      throw new DocumentNotFoundException("The document not found with uuid: " + docId, e);
+    }
     String path = node.getPath();
 
     // only nt:file node or FrozenType node are supported for online edition
@@ -956,6 +978,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       builder.setAllowEdition(false);
     }
     builder.canAccessDocumentLocation(canAccessDocumentLocation(node, userId));
+    builder.sharedWithUser(isSharedWithUser(node, userId));
 
     Config config = builder.build();
     // Create users' config map and add first user
@@ -1584,25 +1607,101 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     return null;
   }
 
-  private boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
+  /**
+   * Tells whether the user may be shown the location of the document: the
+   * document is in the user's own personal drive, in a space the user is a
+   * member of, or in the drive of a group the user is a member of. A read right
+   * on the document itself (a direct share, a public document) does not give
+   * its location.
+   *
+   * @param node the document node
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the user can be given the location of the document
+   * @throws RepositoryException when the path of the document cannot be read
+   */
+  @Override
+  public boolean canAccessDocumentLocation(Node node, String userId) throws RepositoryException {
     if (userId == null) {
       // An anonymous visitor (public site viewer) has no drive or space to browse
       return false;
     }
+    if (node.isNodeType(NodetypeConstant.NT_FROZEN_NODE)) {
+      // a version is under the version storage: the location is the one of its document
+      try {
+        node = node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString());
+      } catch (ItemNotFoundException | AccessDeniedException _) {
+        return false;
+      }
+    }
     String path = node.getPath();
-    String[] permissions = new String[] { PermissionType.READ };
     if (path.startsWith(usersPath)) {
-      return PermissionUtil.hasPermissions(node, userId, permissions);
+      return userId.equals(getUserId(path));
     }
     if (path.startsWith(groupsPath)) {
       String spaceName = extractSpacePrettyName(path);
+      if (spaceName == null) {
+        String groupId = extractGroupDriveId(path);
+        return groupId != null && isGroupMember(userId, groupId);
+      }
       Space space = spaceService.getSpaceByPrettyName(spaceName);
-      if (space == null && spaceName != null) {
+      if (space == null) {
         space = spaceService.getSpaceByGroupId("/spaces/" + spaceName);
       }
-      return space != null && (PermissionUtil.hasPermissions(node, userId, permissions) || spaceService.isMember(space, userId));
+      return space != null && spaceService.isMember(space, userId);
     }
     return false;
+  }
+
+  /**
+   * Gives the id of the group whose drive holds the path: a group drive is the
+   * {@code Documents} folder of the group's node under the groups root. The
+   * drive is the one of the first {@code Documents} folder, so that a folder of
+   * that drive named {@code Documents} keeps the drive's group.
+   *
+   * @param path the path of a node under the groups root
+   * @return the group id, or null when the path is not in a group drive
+   */
+  private String extractGroupDriveId(String path) {
+    String[] parts = path.substring(groupsPath.length()).split("/");
+    for (int i = 2; i < parts.length; i++) {
+      if ("Documents".equals(parts[i])) {
+        return "/" + String.join("/", Arrays.copyOfRange(parts, 1, i));
+      }
+    }
+    return null;
+  }
+
+  private boolean isGroupMember(String userId, String groupId) {
+    try {
+      return !organization.getMembershipHandler().findMembershipsByUserAndGroup(userId, groupId).isEmpty();
+    } catch (Exception e) {
+      LOG.warn("Cannot read the memberships of user {} in group {}", userId, groupId, e);
+      return false;
+    }
+  }
+
+  /**
+   * Tells whether the document is shared with the user by name: a share from
+   * Documents gives the user a permission entry of their own on the document,
+   * with a link to it in their Shared folder.
+   *
+   * @param node the document node, or one of its versions
+   * @param userId the user name, null for a visitor without an account
+   * @return true when the document carries a permission entry for the user
+   * @throws RepositoryException when the permissions cannot be read
+   */
+  private boolean isSharedWithUser(Node node, String userId) throws RepositoryException {
+    if (userId == null) {
+      return false;
+    }
+    if (node.isNodeType(NodetypeConstant.NT_FROZEN_NODE)) {
+      try {
+        node = node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString());
+      } catch (ItemNotFoundException | AccessDeniedException _) {
+        return false;
+      }
+    }
+    return node instanceof ExtendedNode extendedNode && !extendedNode.getACL().getPermissions(userId).isEmpty();
   }
 
   private <T> List<T> getPages(List<T> c, Integer pageSize, int nb) {
@@ -2192,7 +2291,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * @throws RepositoryException the repository exception
    */
   protected Node nodeContent(Node node) throws RepositoryException {
-    return node.getNode("jcr:content");
+    return node.getNode(NodetypeConstant.JCR_CONTENT);
   }
 
   /**
@@ -2225,7 +2324,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    * @throws RepositoryException the repository exception
    */
   protected Property data(Node content) throws RepositoryException {
-    return content.getProperty("jcr:data");
+    return content.getProperty(NodetypeConstant.JCR_DATA);
   }
 
   /**
@@ -2979,10 +3078,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    */
   protected void saveContent(Node node, Node content, InputStream data, String userId) throws RepositoryException {
     if (data != null) {
-      content.setProperty("jcr:data", data);
+      content.setProperty(NodetypeConstant.JCR_DATA, data);
     } else {
       // Set the same data to call listeners
-      content.setProperty("jcr:data", content.getProperty("jcr:data").getStream());
+      content.setProperty(NodetypeConstant.JCR_DATA, content.getProperty(NodetypeConstant.JCR_DATA).getStream());
     }
     if(LOG.isDebugEnabled()) {
       LOG.debug("jcr:data updated for (Node (id={},path={}), userId={})",
@@ -3024,7 +3123,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     boolean written = false;
     // written into the created file: a copy that replaces it would not keep its permissions
     try {
-      try (InputStream stream = content.getProperty("jcr:data").getStream(); OutputStream out = Files.newOutputStream(copy)) {
+      try (InputStream stream = content.getProperty(NodetypeConstant.JCR_DATA).getStream(); OutputStream out = Files.newOutputStream(copy)) {
         stream.transferTo(out);
       }
       // complete once both streams are closed: a close that fails leaves an incomplete copy
@@ -3065,7 +3164,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
                                String userId) throws RepositoryException {
     try (InputStream stream = Files.newInputStream(head)) {
       Calendar writtenTime = Calendar.getInstance();
-      content.setProperty("jcr:data", stream);
+      content.setProperty(NodetypeConstant.JCR_DATA, stream);
       content.setProperty("jcr:lastModified", writtenTime);
       if (content.hasProperty("exo:dateModified")) {
         content.setProperty("exo:dateModified", writtenTime);
@@ -3796,6 +3895,12 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
           drive = driveData.getName();
         }
       }
+      if (!node.getPath().startsWith(usersPath) && !canAccessDocumentLocation(node, userId)) {
+        // a user who cannot browse the folder is told neither its name nor the
+        // space or group whose drive holds it
+        drive = "";
+        parentFolder = HIDDEN_FOLDER;
+      }
       return drive + ":" + parentFolder + "/" + title;
     } catch (Exception e) {
       LOG.error("Error occured while creating display path", e);
@@ -3933,6 +4038,70 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     return null;
   }
 
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public DocumentContent getDocumentContent(String workspace,
+                                            String fileId) throws IllegalAccessException,
+                                                           OnlyofficeEditorException {
+    if (isSuspendDownloadDocument()) {
+      throw new IllegalAccessException("The download of documents is suspended");
+    }
+    try {
+      Node node = getDocumentById(workspace, fileId);
+      boolean frozenFile = node.isNodeType(NodetypeConstant.NT_FROZEN_NODE) && node.hasProperty("jcr:frozenPrimaryType")
+          && NodetypeConstant.NT_FILE.equals(node.getProperty("jcr:frozenPrimaryType").getString());
+      if (!node.isNodeType(NodetypeConstant.NT_FILE) && !frozenFile) {
+        throw new DocumentNotFoundException("Not a file: " + fileId);
+      }
+      // The access check of a version download is this read of its live
+      // document with the session of the caller: a version is under the version
+      // storage, which the caller's rights on the document do not govern, so a
+      // version of a document the caller cannot read is not found
+      Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString()) : node;
+      Node content = node.getNode(NodetypeConstant.JCR_CONTENT);
+      InputStream data = content.getProperty(NodetypeConstant.JCR_DATA).getStream();
+      String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
+                                                            : "application/octet-stream";
+      String name = downloadFileName(document);
+      return new DocumentContent() {
+        @Override
+        public InputStream getData() {
+          return data;
+        }
+
+        @Override
+        public String getType() {
+          return mimeType;
+        }
+
+        @Override
+        public String getName() {
+          return name;
+        }
+      };
+    } catch (AccessDeniedException | PathNotFoundException | ItemNotFoundException | NoSuchWorkspaceException e) {
+      LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
+      throw new DocumentNotFoundException("The document not found with uuid: " + fileId);
+    } catch (RepositoryException e) {
+      throw new OnlyofficeEditorException("Cannot read the document content for fileId: " + fileId, e);
+    }
+  }
+
+  private String downloadFileName(Node node) throws RepositoryException {
+    String fileName = node.hasProperty("exo:title") ? node.getProperty("exo:title").getString() : node.getName();
+    try {
+      // the name of an old uploaded file can be already encoded
+      fileName = URLDecoder.decode(fileName, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException _) {
+      LOG.debug("The file name is already decoded");
+    }
+    fileName = Text.unescapeIllegalJcrChars(fileName);
+    // the asterisk is left as is by the encoder, and is not allowed in an extended parameter value
+    return URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A");
+  }
+
   protected boolean isSuspendDownloadDocument() {
     SettingService settingService = CommonsUtils.getService(SettingService.class);
     SettingValue<?> settingValue = settingService.get(Context.GLOBAL.id("downloadDocumentStatus"),
@@ -3995,7 +4164,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   public byte[] convertNodeContentToPdf(Node node, String userId) throws RepositoryException {
 
     String originalFileType ;
-    String fileMimeType = node.getNode("jcr:content").getProperty("jcr:mimeType").getString();
+    String fileMimeType = node.getNode(NodetypeConstant.JCR_CONTENT).getProperty("jcr:mimeType").getString();
     if (fileMimeType.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
       originalFileType="docxf";
     } else if (fileMimeType.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document.form")) {
@@ -4357,7 +4526,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // node out before updating jcr:data.
       checkout(node);
       Node data = nodeContent(node);
-      data.setProperty("jcr:data", new ByteArrayInputStream(content));
+      data.setProperty(NodetypeConstant.JCR_DATA, new ByteArrayInputStream(content));
       data.setProperty("jcr:lastModified", Calendar.getInstance());
       if (node.canAddMixin("exo:modify")) {
         node.addMixin("exo:modify");

@@ -16,6 +16,7 @@
  */
 package org.exoplatform.onlyoffice.portlet;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -135,10 +136,88 @@ class EditorPortletTest {
     Config config = config();
     when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), isNull(), isNull(), eq(DOC_ID))).thenReturn(config);
 
+    Config visitorConfig = mock(Config.class);
+    when(visitorConfig.toJSON()).thenReturn("{\"visitor\":true}");
+    when(config.forVisitor()).thenReturn(visitorConfig);
+
     portlet.view(request, response);
 
     verify(onlyoffice, never()).createEditor(anyString(), anyString(), anyInt(), any(), any(), anyString(), any());
-    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer"))));
+    // the page carries the visitor's configuration, without the document location
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer({\"visitor\":true})"))));
+  }
+
+  @Test
+  void testAnonymousVisitorPageCarriesOnlyTheIdBasedDownloadLink() throws Exception {
+    when(request.getRemoteUser()).thenReturn(null);
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/report.docx", DOC_ID)
+                          .key("document-key")
+                          .downloadUrl("http://localhost:8080/portal/rest/download/report.docx")
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), isNull(), isNull(), eq(DOC_ID))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer(")
+        && code.contains("http://localhost:8080/rest/onlyoffice/editor/download/collaboration/" + DOC_ID)
+        && !code.contains("rest/download/report.docx"))));
+  }
+
+  @Test
+  void testUserWhoCannotBrowseTheFolderGetsNoDocumentLocationInThePage() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/Folder/report.docx", DOC_ID)
+                          .key("document-key")
+                          .canAccessDocumentLocation(false)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), eq("john"), isNull(), eq(DOC_ID))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer(")
+        && !code.contains("Folder"))));
+  }
+
+  @Test
+  void testUserWhoCannotBrowseTheFolderGetsNoDocumentLocationInTheEditorPage() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.EDIT_MODE);
+    Config config = Config.editor("http://documentserver/", "word", "collaboration", "/Users/j/john/Folder/report.docx", DOC_ID)
+                          .key("document-key")
+                          .canAccessDocumentLocation(false)
+                          .generateUrls("http://localhost:8080/rest")
+                          .build();
+    when(onlyoffice.createEditor(eq("http"),
+                                 eq("localhost"),
+                                 eq(8080),
+                                 eq("john"),
+                                 isNull(),
+                                 eq(DOC_ID),
+                                 eq(OnlyofficeEditorService.EDIT_MODE))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initEditor(")
+        && !code.contains("Folder"))));
+    assertEquals("/Users/j/john/Folder/report.docx", config.getPath());
+  }
+
+  @Test
+  void testUserGetsTheViewerConfigurationAsCreated() throws Exception {
+    when(request.getRemoteUser()).thenReturn("john");
+    when(requestContext.getRequestParameter("mode")).thenReturn(OnlyofficeEditorService.VIEW_MODE);
+    Config config = config();
+    when(config.toJSON()).thenReturn("{\"user\":true}");
+    when(onlyoffice.createViewer(eq("http"), eq("localhost"), eq(8080), eq("john"), isNull(), eq(DOC_ID))).thenReturn(config);
+
+    portlet.view(request, response);
+
+    verify(config, never()).forVisitor();
+    onlyofficeContext.verify(() -> OnlyofficeContext.callModule(argThat(code -> code.contains("initViewer({\"user\":true})"))));
   }
 
   @Test
@@ -163,7 +242,7 @@ class EditorPortletTest {
   private Config config() throws Exception {
     Config config = mock(Config.class, RETURNS_DEEP_STUBS);
     when(config.getEditorConfig().getLang()).thenReturn("en");
-    when(config.toJSON()).thenReturn("{}");
+    lenient().when(config.toJSON()).thenReturn("{}");
     return config;
   }
 }

@@ -48,5 +48,15 @@ public abstract class DocumentContent {
    * @return {@link String}
    */
   public abstract String getType();
+
+  /**
+   * Name of the document the content is downloaded as, encoded for a header
+   * value. By default none.
+   *
+   * @return {@link String}
+   */
+  public String getName() {
+    return null;
+  }
   
 }

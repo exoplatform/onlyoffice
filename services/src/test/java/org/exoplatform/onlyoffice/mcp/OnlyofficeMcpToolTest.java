@@ -21,6 +21,7 @@ package org.exoplatform.onlyoffice.mcp;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,7 +29,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -251,6 +254,38 @@ public class OnlyofficeMcpToolTest {
   }
 
   @Test
+  public void editSpreadsheet_modify_givesPathAndParentToCallerWhoMayBrowseFolder() throws Exception {
+    Node node = stubExistingDocument("xlsx-2", "budget.xlsx",
+                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    stubParent(node, "folder-uuid");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(true);
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("xlsx"), eq("result.xlsx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 9 });
+
+    OfficeDocumentModel result = tool.editSpreadsheet("xlsx-2", null, null, "[{\"type\":\"add_sheet\",\"name\":\"Q3\"}]");
+
+    assertEquals("/Users/john/budget.xlsx", result.getPath());
+    assertEquals("folder-uuid", result.getParentFolderId());
+  }
+
+  @Test
+  public void editSpreadsheet_modify_givesNoPathNorParentToCallerWhoMayNotBrowseFolder() throws Exception {
+    Node node = stubExistingDocument("xlsx-3", "budget.xlsx",
+                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    stubParent(node, "folder-uuid");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("xlsx"), eq("result.xlsx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 9 });
+
+    OfficeDocumentModel result = tool.editSpreadsheet("xlsx-3", null, null, "[{\"type\":\"add_sheet\",\"name\":\"Q3\"}]");
+
+    assertEquals("xlsx-3", result.getId());
+    assertEquals("", result.getPath());
+    assertNull(result.getParentFolderId());
+    verify(editorService).saveNewVersion(eq(node), any(byte[].class), eq(USER));
+  }
+
+  @Test
   public void editPresentation_modify_opensFile_andSavesNewVersion() throws Exception {
     Node node = stubExistingDocument("pptx-1", "deck.pptx",
                                      "application/vnd.openxmlformats-officedocument.presentationml.presentation");
@@ -413,7 +448,7 @@ public class OnlyofficeMcpToolTest {
     when(parent.isNodeType("mix:referenceable")).thenReturn(true);
     when(parent.getUUID()).thenReturn("src-folder");
     stubStorage("src-folder", "report.odt", "odt-id");
-    when(editorService.convertNodeContent(eq(node), eq("odt"), eq("docx"), eq(USER))).thenReturn(new byte[] { 8 });
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
 
     OfficeDocumentModel result = tool.convertDocument("doc-1", "odt", null);
 
@@ -435,9 +470,134 @@ public class OnlyofficeMcpToolTest {
     assertTrue(e.getMessage().contains("Document Server"));
   }
 
+  @Test
+  public void convertDocument_intoTheSourceFolder_givesNoPathNorParentToCallerWhoMayNotBrowseIt() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+    OfficeDocumentModel hidden = tool.convertDocument("doc-1", "odt", null);
+    assertEquals("odt-id", hidden.getId());
+    assertEquals("", hidden.getPath());
+    assertNull(hidden.getParentFolderId());
+
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(true);
+    OfficeDocumentModel shown = tool.convertDocument("doc-1", "odt", null);
+    assertEquals("/Users/john/report.odt", shown.getPath());
+    assertEquals("src-folder", shown.getParentFolderId());
+  }
+
+  @Test
+  public void generateDocument_intoTheTemplateFolder_givesNoPathNorParentToCallerWhoMayNotBrowseIt() throws Exception {
+    Node template = stubExistingDocument("tpl-1", "contract.docx",
+                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(template, "tpl-folder");
+    stubStorage("tpl-folder", "contract.docx", "gen-id");
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("docx"), eq("result.docx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 4 });
+    when(editorService.canAccessDocumentLocation(template, USER)).thenReturn(false);
+
+    OfficeDocumentModel result = tool.generateDocument("tpl-1", null, null, "{\"{{client}}\":\"ACME\"}");
+
+    assertEquals("gen-id", result.getId());
+    assertEquals("", result.getPath());
+    assertNull(result.getParentFolderId());
+  }
+
+  @Test
+  public void convertDocument_intoTheSourceFolder_namesNeitherTheFolderNorItsOwnerWhenTheStoreRefuses() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))
+                                                                                           .when(documentFileService)
+                                                                                           .importFiles(any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        anyLong());
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertFalse(e.getMessage().contains("alice"));
+    assertFalse(e.getMessage().contains("src-folder"));
+    assertTrue(e.getMessage().contains("folder_id"));
+  }
+
+  @Test
+  public void convertDocument_intoTheSourceFolder_storedLater_namesTheDocumentButNotTheFolder() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doNothing().when(tool).waitBeforeNextPoll();
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertTrue(e.getMessage().contains("report.odt"));
+    assertFalse(e.getMessage().contains("src-folder"));
+  }
+
+  @Test
+  public void exportDocumentAsPdf_intoAGivenFolder_givesItsLocationWithoutCheckingTheSourceFolder() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.convertNodeContentToPdf(node, USER)).thenReturn(new byte[] { 9 });
+    stubStorage("target-folder", "Quarter.pdf", "pdf-doc-id");
+
+    OfficeDocumentModel result = tool.exportDocumentAsPdf("doc-1", "target-folder");
+
+    assertEquals("target-folder", result.getParentFolderId());
+    verify(editorService, never()).canAccessDocumentLocation(any(), anyString());
+  }
+
   // ---------------------------------------------------------------------------
   // export_document_as_pdf
   // ---------------------------------------------------------------------------
+
+  @Test
+  public void exportDocumentAsPdf_intoTheSourceFolder_pointsToItsOwnFolderParameterWhenTheStoreRefuses() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubParent(node, "src-folder");
+    AbstractNode sourceFolder = mock(AbstractNode.class);
+    when(documentFileService.getDocumentById("src-folder", USER)).thenReturn(sourceFolder);
+    when(documentFileService.getRootFolderOwnerId("src-folder")).thenReturn(5L);
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList());
+    doThrow(new IllegalAccessException("User john attempts to access private documents of user alice in src-folder"))
+                                                                                           .when(documentFileService)
+                                                                                           .importFiles(any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        any(),
+                                                                                                        anyLong());
+    when(editorService.convertNodeContentToPdf(node, USER)).thenReturn(new byte[] { 9 });
+    when(editorService.canAccessDocumentLocation(node, USER)).thenReturn(false);
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.exportDocumentAsPdf("doc-1", null));
+
+    assertFalse(e.getMessage().contains("src-folder"));
+    assertTrue(e.getMessage().contains("'parent_folder_id'"));
+  }
 
   @Test
   public void exportDocumentAsPdf_happyPath_storesPdf() throws Exception {
@@ -622,6 +782,13 @@ public class OnlyofficeMcpToolTest {
     when(content.getProperty("jcr:mimeType")).thenReturn(mimeProp);
     when(mimeProp.getString()).thenReturn(mimeType);
     return node;
+  }
+
+  private void stubParent(Node node, String parentUuid) throws Exception {
+    Node parent = mock(Node.class);
+    when(parent.isNodeType("mix:referenceable")).thenReturn(true);
+    when(parent.getUUID()).thenReturn(parentUuid);
+    when(node.getParent()).thenReturn(parent);
   }
 
   private void stubTempNodeCreation(Node parent) throws Exception {
