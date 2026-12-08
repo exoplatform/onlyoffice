@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -39,13 +40,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
+import javax.jcr.AccessDeniedException;
 import javax.jcr.Node;
 import javax.jcr.Property;
+import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import javax.jcr.Value;
 import javax.jcr.ValueFactory;
@@ -60,18 +70,24 @@ import org.exoplatform.commons.file.services.FileService;
 import org.exoplatform.documents.model.AbstractNode;
 import org.exoplatform.documents.model.FileNode;
 import org.exoplatform.documents.service.DocumentFileService;
+import org.exoplatform.onlyoffice.DocumentServerTokens;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
+import org.exoplatform.onlyoffice.OnlyofficeEditorServiceImpl;
 import org.exoplatform.onlyoffice.mcp.OnlyofficeMcpTool.UserSession;
 import org.exoplatform.onlyoffice.mcp.model.OfficeDocumentModel;
 import org.exoplatform.onlyoffice.mcp.model.SpreadsheetCellsModel;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.jcr.RepositoryService;
+import org.exoplatform.services.jcr.config.RepositoryEntry;
+import org.exoplatform.services.jcr.core.ManageableRepository;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.upload.UploadService;
+
+import com.sun.net.httpserver.HttpServer;
 
 /**
  * Mockito unit tests for {@link OnlyofficeMcpTool}. The user JCR session, the
@@ -95,6 +111,12 @@ import org.exoplatform.upload.UploadService;
 public class OnlyofficeMcpToolTest {
 
   private static final String     USER = "john";
+
+  /** An internal detail of a Document Server failure, which the caller must not get. */
+  private static final String     DOCUMENT_SERVER_DETAIL = "internal-host-10.9.9.9";
+
+  /** Internal details of a repository failure, which the caller must not get. */
+  private static final String     REPOSITORY_DETAIL = "/Users/alice/Private/budget.xlsx in space secret-space, owner alice";
 
   private OnlyofficeEditorService editorService;
 
@@ -824,6 +846,540 @@ public class OnlyofficeMcpToolTest {
 
     when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong())).thenReturn(Collections.emptyList())
                                                                                        .thenReturn(afterImport);
+  }
+
+  // ---------------------------------------------------------------------------
+  // The errors the tools return to the caller are fixed texts
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Asserts the caller gets the given text, and nothing of the repository's.
+   *
+   * @param expected the exact text the caller gets
+   * @param error the error the tool returned
+   */
+  private static void assertFixedText(String expected, Exception error) {
+    assertEquals(expected, error.getMessage());
+    assertFalse(error.getMessage().contains("/Users"));
+    assertFalse(error.getMessage().contains("alice"));
+    assertFalse(error.getMessage().contains("secret-space"));
+  }
+
+  /**
+   * Saving a new version, refused by the repository, gives the refusal text.
+   * Mutants: the repository's message returned, the refusal not told apart
+   * from a failure.
+   */
+  @Test
+  public void editDocument_modify_saveRefused_givesTheFixedRefusal() throws Exception {
+    Node node = stubExistingDocument("docx-9", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("docx"), eq("result.docx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 1 });
+    doThrow(new AccessDeniedException(REPOSITORY_DETAIL)).when(editorService).saveNewVersion(eq(node), any(byte[].class), eq(USER));
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class,
+                                            () -> tool.editDocument("docx-9",
+                                                                    null,
+                                                                    null,
+                                                                    "[{\"type\":\"add_paragraph\",\"text\":\"More\"}]",
+                                                                    null,
+                                                                    null));
+
+    assertFixedText("You are not allowed to access the document docx-9.", e);
+  }
+
+  /**
+   * Saving a new version, failing on the repository for another reason,
+   * gives the failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void editDocument_modify_saveFails_givesTheFixedFailure() throws Exception {
+    Node node = stubExistingDocument("docx-9", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.runDocBuilderScript(anyString(), any(), eq("docx"), eq("result.docx"), eq(USER)))
+                                                                                                        .thenReturn(new byte[] { 1 });
+    doThrow(new RepositoryException(REPOSITORY_DETAIL)).when(editorService).saveNewVersion(eq(node), any(byte[].class), eq(USER));
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.editDocument("docx-9",
+                                                                   null,
+                                                                   null,
+                                                                   "[{\"type\":\"add_paragraph\",\"text\":\"More\"}]",
+                                                                   null,
+                                                                   null));
+
+    assertFixedText("The document docx-9 could not be read.", e);
+  }
+
+  /**
+   * Exporting to PDF, refused by the repository, gives the refusal text.
+   * Mutants: the repository's message returned, the refusal read as a failure.
+   */
+  @Test
+  public void exportDocumentAsPdf_refusedByTheRepository_givesTheFixedRefusal() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.convertNodeContentToPdf(node, USER)).thenThrow(new AccessDeniedException(REPOSITORY_DETAIL));
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.exportDocumentAsPdf("doc-1", null));
+
+    assertFixedText("You are not allowed to access the document doc-1.", e);
+  }
+
+  /**
+   * Exporting to PDF, failing on the repository for another reason, gives
+   * the failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void exportDocumentAsPdf_failsOnTheRepository_givesTheFixedFailure() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.convertNodeContentToPdf(node, USER)).thenThrow(new RepositoryException(REPOSITORY_DETAIL));
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.exportDocumentAsPdf("doc-1", null));
+
+    assertFixedText("The document doc-1 could not be read.", e);
+  }
+
+  /**
+   * Reading a document, refused by the repository, gives the refusal text.
+   * Mutants: the repository's message returned, the refusal read as a failure.
+   */
+  @Test
+  public void getSpreadsheetCells_readRefused_givesTheFixedRefusal() throws Exception {
+    Node node = stubSpreadsheet("xlsx-1", SpreadsheetCellReaderTest.buyerGrid());
+    when(node.getNode("jcr:content").getProperty("jcr:data").getStream()).thenThrow(new AccessDeniedException(REPOSITORY_DETAIL));
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("You are not allowed to access the document xlsx-1.", e);
+  }
+
+  /**
+   * Reading a document, failing on the repository for another reason,
+   * gives the failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void getSpreadsheetCells_readFailsOnTheRepository_givesTheFixedFailure() throws Exception {
+    Node node = stubSpreadsheet("xlsx-1", SpreadsheetCellReaderTest.buyerGrid());
+    when(node.getNode("jcr:content").getProperty("jcr:data").getStream()).thenThrow(new RepositoryException(REPOSITORY_DETAIL));
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("The document xlsx-1 could not be read.", e);
+  }
+
+  /**
+   * Reading a document, failing while the stream is read, gives the failure
+   * text.
+   * Mutants: the message of the stream's failure returned.
+   */
+  @Test
+  public void getSpreadsheetCells_streamFails_givesTheFixedFailure() throws Exception {
+    Node node = stubSpreadsheet("xlsx-1", SpreadsheetCellReaderTest.buyerGrid());
+    InputStream broken = new InputStream() {
+      @Override
+      public int read() throws IOException {
+        throw new IOException(REPOSITORY_DETAIL);
+      }
+    };
+    when(node.getNode("jcr:content").getProperty("jcr:data").getStream()).thenReturn(broken);
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("The document xlsx-1 could not be read.", e);
+  }
+
+  /**
+   * Finding a document, refused by the repository, gives the refusal text.
+   * Mutants: the repository's message returned, the refusal read as a failure.
+   */
+  @Test
+  public void getSpreadsheetCells_findRefused_givesTheFixedRefusal() throws Exception {
+    when(session.getNodeByUUID("xlsx-1")).thenThrow(new AccessDeniedException(REPOSITORY_DETAIL));
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("You are not allowed to access the document xlsx-1.", e);
+  }
+
+  /**
+   * Finding a document, failing on the repository for another reason, gives
+   * the failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void getSpreadsheetCells_findFailsOnTheRepository_givesTheFixedFailure() throws Exception {
+    when(session.getNodeByUUID("xlsx-1")).thenThrow(new RepositoryException(REPOSITORY_DETAIL));
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("The document xlsx-1 could not be read.", e);
+  }
+
+  /**
+   * An editor link refused by the repository gives the refusal text.
+   * Mutants: the repository's message returned, the refusal read as a failure.
+   */
+  @Test
+  public void getDocumentEditorLink_refusedByTheRepository_givesTheFixedRefusal() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.getEditorLink(eq(node), any(), any(), anyInt())).thenThrow(new AccessDeniedException(REPOSITORY_DETAIL));
+
+    String baseUrl = System.getProperty("exo.base.url");
+    System.setProperty("exo.base.url", "http://localhost:8080");
+    try {
+      IllegalAccessException e = assertThrows(IllegalAccessException.class, () -> tool.getDocumentEditorLink("doc-1"));
+
+      assertFixedText("You are not allowed to access the document doc-1.", e);
+    } finally {
+      restoreBaseUrl(baseUrl);
+    }
+  }
+
+  /**
+   * An editor link failing on the repository for another reason gives the
+   * failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void getDocumentEditorLink_failsOnTheRepository_givesTheFixedFailure() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(editorService.getEditorLink(eq(node), any(), any(), anyInt())).thenThrow(new RepositoryException(REPOSITORY_DETAIL));
+
+    String baseUrl = System.getProperty("exo.base.url");
+    System.setProperty("exo.base.url", "http://localhost:8080");
+    try {
+      IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.getDocumentEditorLink("doc-1"));
+
+      assertFixedText("The document doc-1 could not be read.", e);
+    } finally {
+      restoreBaseUrl(baseUrl);
+    }
+  }
+
+  private static void restoreBaseUrl(String baseUrl) {
+    if (baseUrl == null) {
+      System.clearProperty("exo.base.url");
+    } else {
+      System.setProperty("exo.base.url", baseUrl);
+    }
+  }
+
+  /**
+   * Staging the HTML of a new document in a folder the repository refuses
+   * gives the refusal text of that folder.
+   * Mutants: the repository's message returned, the refusal read as a failure.
+   */
+  @Test
+  public void editDocument_setHtml_stagingRefused_givesTheFixedRefusal() throws Exception {
+    Node parent = mock(Node.class);
+    when(session.getNodeByUUID("folder-1")).thenReturn(parent);
+    when(parent.addNode(anyString(), eq("nt:file"))).thenThrow(new AccessDeniedException(REPOSITORY_DETAIL));
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class,
+                                            () -> tool.editDocument(null,
+                                                                    "folder-1",
+                                                                    "page",
+                                                                    "[{\"type\":\"set_html\",\"html\":\"<h1>Hi</h1>\"}]",
+                                                                    null,
+                                                                    null));
+
+    assertFixedText("You are not allowed to access the document folder-1.", e);
+  }
+
+  /**
+   * Staging the HTML of a new document, failing on the repository for another
+   * reason, gives the failure text.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void editDocument_setHtml_stagingFails_givesTheFixedFailure() throws Exception {
+    Node parent = mock(Node.class);
+    when(session.getNodeByUUID("folder-1")).thenReturn(parent);
+    when(parent.addNode(anyString(), eq("nt:file"))).thenThrow(new RepositoryException(REPOSITORY_DETAIL));
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.editDocument(null,
+                                                                   "folder-1",
+                                                                   "page",
+                                                                   "[{\"type\":\"set_html\",\"html\":\"<h1>Hi</h1>\"}]",
+                                                                   null,
+                                                                   null));
+
+    assertFixedText("Could not stage the HTML content for conversion.", e);
+  }
+
+  /**
+   * A session the repository can't open for the user gives a fixed text, with
+   * nothing of the repository's.
+   * Mutants: the repository's message returned.
+   */
+  @Test
+  public void openUserSession_repositoryFails_givesTheFixedFailure() throws Exception {
+    doCallRealMethod().when(tool).openUserSession();
+    when(userAcl.getUserIdentity(USER)).thenReturn(new Identity(USER));
+    ManageableRepository repository = mock(ManageableRepository.class);
+    RepositoryEntry configuration = mock(RepositoryEntry.class);
+    when(repositoryService.getCurrentRepository()).thenReturn(repository);
+    when(repository.getConfiguration()).thenReturn(configuration);
+    when(configuration.getDefaultWorkspaceName()).thenReturn("collaboration");
+    doThrow(new RepositoryException(REPOSITORY_DETAIL)).when(repository).login("collaboration");
+
+    IllegalStateException e = assertThrows(IllegalStateException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertFixedText("Could not open a session for the current user, so no document can be accessed.", e);
+  }
+
+  /**
+   * A store the Documents service fails, in a folder the caller named, gives
+   * a fixed text naming the document and nothing of the failure.
+   * Mutants: the failure's message returned.
+   */
+  @Test
+  public void convertDocument_intoAGivenFolder_storeFails_givesTheFixedFailure() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubStorage("target-folder", "report.odt", "odt-id");
+    doThrow(new IllegalStateException(REPOSITORY_DETAIL)).when(documentFileService)
+                                                         .importFiles(any(), any(), any(), any(), any(), any(), anyLong());
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+                                           () -> tool.convertDocument("doc-1", "odt", "target-folder"));
+
+    assertFixedText("Could not store the document 'report.odt'.", e);
+  }
+
+  /**
+   * A store the Documents service refuses, in a folder the caller named,
+   * gives the refusal text of that folder, and none of the Documents
+   * service's own text.
+   * Mutants: the refusal passed on as the Documents service words it.
+   */
+  @Test
+  public void convertDocument_intoAGivenFolder_storeRefused_givesTheFixedRefusal() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubStorage("target-folder", "report.odt", "odt-id");
+    doThrow(new IllegalAccessException("User john attempts to access private documents of user alice")).when(documentFileService)
+                                                                                                        .importFiles(any(),
+                                                                                                                     any(),
+                                                                                                                     any(),
+                                                                                                                     any(),
+                                                                                                                     any(),
+                                                                                                                     any(),
+                                                                                                                     anyLong());
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class,
+                                            () -> tool.convertDocument("doc-1", "odt", "target-folder"));
+
+    assertFixedText("You are not allowed to access the document target-folder.", e);
+  }
+
+  /**
+   * The listing of a folder the Documents service refuses, before the store,
+   * gives the same refusal text, with none of the Documents service's own
+   * text.
+   * Mutants: the refusal of the listing passed on as the Documents service
+   * words it.
+   */
+  @Test
+  public void convertDocument_intoAGivenFolder_listingRefused_givesTheFixedRefusal() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubStorage("target-folder", "report.odt", "odt-id");
+    when(documentFileService.getFolderChildNodes(any(), anyInt(), anyInt(), anyLong()))
+                                                                                       .thenThrow(new IllegalAccessException("User john attempts to access documents of space secret-space while it's not a member"));
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    IllegalAccessException e = assertThrows(IllegalAccessException.class,
+                                            () -> tool.convertDocument("doc-1", "odt", "target-folder"));
+
+    assertFixedText("You are not allowed to access the document target-folder.", e);
+    verify(documentFileService, never()).importFiles(any(), any(), any(), any(), any(), any(), anyLong());
+  }
+
+  // ---------------------------------------------------------------------------
+  // A Document Server failure on a Document Builder run: one fixed text
+  // ---------------------------------------------------------------------------
+
+  /** A call of a tool, on the tool the test builds. */
+  private interface ToolCall {
+    void run(OnlyofficeMcpTool tool) throws Exception;
+  }
+
+  /** An answer of a Document Server. */
+  private record DocumentServerAnswer(int status, String body) {
+  }
+
+  /**
+   * edit_spreadsheet, creating, gives the fixed text whatever the Document
+   * Server's failing answer says.
+   * Mutants: the Document Server's response or the transport failure's message returned.
+   */
+  @Test
+  public void editSpreadsheet_documentServerFails_givesTheFixedText() throws Exception {
+    assertDocumentServerFailureGivesTheFixedText(editor -> editor.editSpreadsheet(null,
+                                                                                  "folder-1",
+                                                                                  "budget",
+                                                                                  "[{\"type\":\"add_sheet\",\"name\":\"S\"}]"));
+  }
+
+  /**
+   * edit_presentation, creating, gives the fixed text whatever the Document
+   * Server's failing answer says.
+   * Mutants: the Document Server's response or the transport failure's message returned.
+   */
+  @Test
+  public void editPresentation_documentServerFails_givesTheFixedText() throws Exception {
+    assertDocumentServerFailureGivesTheFixedText(editor -> editor.editPresentation(null,
+                                                                                   "folder-1",
+                                                                                   "deck",
+                                                                                   "[{\"type\":\"add_slide\",\"title\":\"Review\"}]",
+                                                                                   null,
+                                                                                   null));
+  }
+
+  /**
+   * edit_document, creating, gives the fixed text whatever the Document
+   * Server's failing answer says.
+   * Mutants: the Document Server's response or the transport failure's message returned.
+   */
+  @Test
+  public void editDocument_documentServerFails_givesTheFixedText() throws Exception {
+    assertDocumentServerFailureGivesTheFixedText(editor -> editor.editDocument(null,
+                                                                               "folder-1",
+                                                                               "page",
+                                                                               "[{\"type\":\"add_paragraph\",\"text\":\"Hi\"}]",
+                                                                               null,
+                                                                               null));
+  }
+
+  /**
+   * edit_document on an existing document gives the fixed text whatever the
+   * Document Server's failing answer says.
+   * Mutants: the Document Server's response or the transport failure's message returned.
+   */
+  @Test
+  public void editDocument_modify_documentServerFails_givesTheFixedText() throws Exception {
+    Node node = stubExistingDocument("docx-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(node.getNode("jcr:content").getProperty("jcr:data").getStream()).thenAnswer(call -> new ByteArrayInputStream(new byte[] { 1 }));
+
+    assertDocumentServerFailureGivesTheFixedText(editor -> editor.editDocument("docx-1",
+                                                                               null,
+                                                                               null,
+                                                                               "[{\"type\":\"add_paragraph\",\"text\":\"Hi\"}]",
+                                                                               null,
+                                                                               null));
+  }
+
+  /**
+   * generate_document gives the fixed text whatever the Document Server's
+   * failing answer says.
+   * Mutants: the Document Server's response or the transport failure's message returned.
+   */
+  @Test
+  public void generateDocument_documentServerFails_givesTheFixedText() throws Exception {
+    Node template = stubExistingDocument("tpl-1", "contract.docx",
+                                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(template.getNode("jcr:content").getProperty("jcr:data").getStream()).thenAnswer(call -> new ByteArrayInputStream(new byte[] { 1 }));
+
+    assertDocumentServerFailureGivesTheFixedText(editor -> editor.generateDocument("tpl-1",
+                                                                                   "out-folder",
+                                                                                   "filled",
+                                                                                   "{\"{{client}}\":\"ACME\"}"));
+  }
+
+  /**
+   * Runs the call against the real Document Builder client, a Document
+   * Server answering with an HTTP error, with an answer that is not JSON, with
+   * one that names no output file, and one nothing listens at, and asserts the
+   * caller gets the same fixed text each time, with nothing of the server.
+   */
+  private void assertDocumentServerFailureGivesTheFixedText(ToolCall call) throws Exception {
+    String baseUrl = System.getProperty("exo.base.url");
+    System.setProperty("exo.base.url", "http://localhost:8080");
+    try {
+      for (DocumentServerAnswer answer : List.of(new DocumentServerAnswer(500, "stack at /opt/onlyoffice on " + DOCUMENT_SERVER_DETAIL),
+                                                 new DocumentServerAnswer(200, "not json from " + DOCUMENT_SERVER_DETAIL),
+                                                 new DocumentServerAnswer(200, "{\"detail\":\"" + DOCUMENT_SERVER_DETAIL + "\"}"))) {
+        HttpServer documentServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        documentServer.createContext("/docbuilder", exchange -> {
+          exchange.getRequestBody().readAllBytes();
+          byte[] bytes = answer.body().getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(answer.status(), bytes.length);
+          exchange.getResponseBody().write(bytes);
+          exchange.close();
+        });
+        documentServer.start();
+        try {
+          assertFixedDocumentServerText(answer.toString(),
+                                        call,
+                                        "http://127.0.0.1:" + documentServer.getAddress().getPort() + "/docbuilder");
+        } finally {
+          documentServer.stop(0);
+        }
+      }
+      int closedPort;
+      try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+        closedPort = socket.getLocalPort();
+      }
+      assertFixedDocumentServerText("nothing listens", call, "http://127.0.0.1:" + closedPort + "/docbuilder");
+    } finally {
+      restoreBaseUrl(baseUrl);
+    }
+  }
+
+  private void assertFixedDocumentServerText(String when, ToolCall call, String docbuilderUrl) throws Exception {
+    OnlyofficeMcpTool editor = toolOnDocumentServer(docbuilderUrl);
+
+    IllegalStateException e = assertThrows(when, IllegalStateException.class, () -> call.run(editor));
+
+    assertEquals(when, "The document could not be processed by the document server.", e.getMessage());
+    assertFalse(when, e.getMessage().contains("127.0.0.1"));
+    assertFalse(when, e.getMessage().contains("docbuilder"));
+    assertFalse(when, e.getMessage().contains(DOCUMENT_SERVER_DETAIL));
+  }
+
+  /**
+   * @return a tool whose Document Builder client is the service's own, sending
+   *         its requests to the given address
+   */
+  private OnlyofficeMcpTool toolOnDocumentServer(String docbuilderUrl) throws Exception {
+    OnlyofficeEditorServiceImpl documentBuilder =
+                                                mock(OnlyofficeEditorServiceImpl.class,
+                                                     call -> "isCluster".equals(call.getMethod().getName()) ? Boolean.FALSE :
+                                                                                                             call.callRealMethod());
+    setServiceField(documentBuilder, "documentServerTokens",
+                    new DocumentServerTokens("1fRW5pBZu3UIBEdebbpDpKJ4hwExSQoSe97tw8gyYNhqnM1biHb"));
+    setServiceField(documentBuilder, "docbuilderUrl", docbuilderUrl);
+    setServiceField(documentBuilder, "docBuilderAssets", new ConcurrentHashMap<>());
+    OnlyofficeMcpTool editor = spy(new OnlyofficeMcpTool(documentBuilder,
+                                                         documentFileService,
+                                                         identityManager,
+                                                         userAcl,
+                                                         repositoryService,
+                                                         uploadService,
+                                                         attachmentService,
+                                                         fileService,
+                                                         mock(ObjectProvider.class)));
+    doReturn(new UserSession(mock(SessionProvider.class), session)).when(editor).openUserSession();
+    return editor;
+  }
+
+  private static void setServiceField(OnlyofficeEditorServiceImpl service, String name, Object value) throws Exception {
+    Field field = OnlyofficeEditorServiceImpl.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(service, value);
   }
 
   // ---------------------------------------------------------------------------

@@ -481,6 +481,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
 
   private static final String                                     BEARER_PREFIX           = "Bearer ";
 
+  /** What the caller of a Document Builder run gets when the Document Server's answer or transport fails. */
+  private static final String                                     DOCBUILDER_FAILED_MSG   =
+                                                                                          "The document could not be processed by the document server.";
+
+  /** Stands for an {@code error} of a Document Builder answer that is not a number. */
+  private static final int                                            NOT_AN_ERROR_CODE       = Integer.MIN_VALUE;
+
   /**
    * In-memory registry of short-lived, single-use assets served to the Document
    * Server for Document Builder runs, keyed by an unguessable random key. Each
@@ -4434,7 +4441,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       }
       JSONObject responseJson = new JSONObject(response);
       if (responseJson.has("error")) {
-        throw new IllegalStateException(docBuilderErrorMessage(responseJson.get("error")));
+        throw new IllegalStateException(docBuilderErrorMessage(responseJson));
       }
       if (responseJson.has("urls")) {
         JSONObject urls = responseJson.getJSONObject("urls");
@@ -4448,13 +4455,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
           return downloadConvertedFile(fileUrl);
         }
       }
-      throw new IllegalStateException("The Document Server produced no output file from the Document Builder script. "
-          + "Raw response: " + response);
+      LOG.warn("The Document Server produced no output file from the Document Builder script. Raw response: {}", response);
+      throw new IllegalStateException(DOCBUILDER_FAILED_MSG);
     } catch (IllegalStateException e) {
       throw e;
     } catch (Exception e) {
-      LOG.error("Error running the Document Builder", e);
-      throw new IllegalStateException("Could not run the Document Builder on the Document Server: " + e.getMessage());
+      LOG.warn("Error running the Document Builder", e);
+      throw new IllegalStateException(DOCBUILDER_FAILED_MSG);
     } finally {
       if (connection != null) {
         connection.disconnect();
@@ -4462,7 +4469,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     }
   }
 
-  private static String docBuilderErrorMessage(Object errorCode) {
+  private static String docBuilderErrorMessage(JSONObject answer) {
+    int errorCode = answer.optInt("error", NOT_AN_ERROR_CODE);
+    if (errorCode == NOT_AN_ERROR_CODE) {
+      LOG.warn("The Document Server answered the Document Builder script with an error that is not a code. Raw response: {}",
+               answer);
+      return DOCBUILDER_FAILED_MSG;
+    }
     String code = String.valueOf(errorCode);
     String detail;
     switch (code) {

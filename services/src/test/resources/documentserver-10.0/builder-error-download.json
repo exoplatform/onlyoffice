@@ -1,0 +1,5 @@
+{
+  "source": "ONLYOFFICE Docs 10.0.0.169 (image onlyoffice/documentserver:10.0.0), JWT enabled, 2026-12-07: answer to the Document Builder request of a script URL the server cannot download (connection refused)",
+  "status": 200,
+  "answer": "{\"error\":-4}"
+}
