@@ -203,8 +203,11 @@ public class EditorSessionProviderReleaseTest {
   private void contentConfig(Node node, Node content) throws Exception {
     CachedEditorConfigStorage storage = mock(CachedEditorConfigStorage.class);
     Config config = mock(Config.class);
+    Config.Document document = mock(Config.Document.class);
+    when(document.getKey()).thenReturn("key");
     when(config.getWorkspace()).thenReturn("collaboration");
     when(config.getDocId()).thenReturn("uuid");
+    when(config.getDocument()).thenReturn(document);
     ConcurrentHashMap<String, Config> byUser = new ConcurrentHashMap<>();
     byUser.put(USER, config);
     when(storage.getConfigsByKey("key")).thenReturn(byUser);

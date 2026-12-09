@@ -44,6 +44,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -1027,13 +1028,14 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
         }
       };
     }
-    Map<String, Config> configs = cachedEditorConfigStorage.getConfigsByKey(key);
+    // the content is served for the document key of a config only
+    Map<String, Config> configs = configsOfDocumentKey(cachedEditorConfigStorage.getConfigsByKey(key), key);
     boolean viewMode = false;
-    if (configs == null || configs.isEmpty()) {
-      configs = viewerCache.get(key);
+    if (configs.isEmpty()) {
+      configs = configsOfDocumentKey(viewerCache.get(key), key);
       viewMode = true;
     }
-    if (configs != null && !configs.isEmpty()) {
+    if (!configs.isEmpty()) {
       if (userId.equals("null")) {
         userId = "__anonim";
       }
@@ -1109,6 +1111,25 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     } else {
       throw new BadParameterException("File key not found " + key);
     }
+  }
+
+  /**
+   * @param configs the configs a cache answered for a key, may be null
+   * @param key the key the content is requested for
+   * @return those of the configs whose document key is that key, none when no
+   *         config qualifies
+   */
+  private static Map<String, Config> configsOfDocumentKey(Map<String, Config> configs, String key) {
+    if (configs == null) {
+      return Map.of();
+    }
+    Map<String, Config> ofKey = new HashMap<>();
+    configs.forEach((userId, config) -> {
+      if (key.equals(config.getDocument().getKey())) {
+        ofKey.put(userId, config);
+      }
+    });
+    return ofKey;
   }
 
   /**
@@ -2036,6 +2057,14 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   @Override
   public boolean validateToken(String token, String key, DocumentServerOperation operation) {
     return documentServerTokens.validate(token, key, operation);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  @Override
+  public boolean validateDownloadToken(String token, String userId, String key) {
+    return documentServerTokens.validateDownload(token, userId, key);
   }
 
   /**
@@ -4302,7 +4331,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // 2) Stage the resolved script itself. The Document Server fetches the
       // script URL WITH an Authorization: Bearer <jwt operation=download,
       // payload.url=scriptUrl> header it signs itself, which the content
-      // endpoint accepts as a download token whose url ends with the key.
+      // endpoint accepts as a download token whose url is this content URL.
       String scriptKey = stageDocBuilderAsset(resolvedScript.getBytes(StandardCharsets.UTF_8), "text/plain", expiresAt);
       stagedKeys.add(scriptKey);
       String scriptUrl = docBuilderAssetUrl(base, rest, uid, scriptKey);
@@ -4367,7 +4396,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   }
 
   private String docBuilderAssetUrl(String base, String rest, String userId, String key) {
-    return base + "/" + rest + "/onlyoffice/editor/content/" + userId + "/" + key;
+    return Config.contentUrl(base + "/" + rest, userId, key);
   }
 
   /**

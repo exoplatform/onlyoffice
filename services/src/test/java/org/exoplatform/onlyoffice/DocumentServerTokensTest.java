@@ -103,7 +103,7 @@ public class DocumentServerTokensTest {
   public void testACapturedDocumentFetchIsAcceptedAtTheContentEndpointOnly() {
     String token = DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(CONTENT, SECRET);
 
-    assertTrue(tokens.validate(token, DOC_KEY, DocumentServerOperation.DOWNLOAD));
+    assertTrue(tokens.validateDownload(token, "john", DOC_KEY));
     assertFalse(tokens.validate(token, DOC_KEY, DocumentServerOperation.CALLBACK));
   }
 
@@ -114,7 +114,7 @@ public class DocumentServerTokensTest {
                                         .downloadToken("http://10.0.0.12:8080/rest/onlyoffice/editor/content/john/" + scriptKey,
                                                        SECRET);
 
-    assertTrue(tokens.validate(token, scriptKey, DocumentServerOperation.DOWNLOAD));
+    assertTrue(tokens.validateDownload(token, "john", scriptKey));
   }
 
   /**
@@ -273,9 +273,7 @@ public class DocumentServerTokensTest {
     assertFalse(tokens.validate(documentServerToken(callbackPayload("another-key"), "callback"),
                                 DOC_KEY,
                                 DocumentServerOperation.CALLBACK));
-    assertFalse(tokens.validate(documentServerToken(Map.of("url", CONTENT + "-other"), "download"),
-                                DOC_KEY,
-                                DocumentServerOperation.DOWNLOAD));
+    assertFalse(tokens.validateDownload(documentServerToken(Map.of("url", CONTENT + "-other"), "download"), "john", DOC_KEY));
   }
 
   @Test
@@ -438,6 +436,228 @@ public class DocumentServerTokensTest {
   }
 
   /**
+   * The Document Server signs the URL it fetches. The content endpoint accepts
+   * it only for the user and the key of its own path: the token the Document
+   * Server signed to fetch one user's content opens no other user's, and the
+   * key alone is not a path.
+   */
+  @Test
+  public void testADownloadTokenOpensOnlyTheContentUrlOfItsUserAndKey() {
+    String token = downloadTokenFor(CONTENT);
+
+    assertTrue(tokens.validateDownload(token, "john", DOC_KEY));
+    assertFalse(tokens.validateDownload(token, "mary", DOC_KEY), "another user's path");
+    assertFalse(tokens.validateDownload(token, "John", DOC_KEY), "a user name differing by its case");
+    assertFalse(tokens.validateDownload(token, "john", DOC_KEY + "0"), "another key");
+    assertFalse(tokens.validateDownload(token, null, DOC_KEY), "no user");
+    assertFalse(tokens.validateDownload(token, "john", null), "no key");
+  }
+
+  /**
+   * A token signed for a URL whose text merely ends with the key opens
+   * nothing: its path is not the content endpoint's.
+   */
+  @Test
+  public void testADownloadTokenForAnotherUrlEndingWithTheKeyIsRefused() {
+    String[] urls = { "http://attacker.example.org/" + DOC_KEY, //
+        "http://attacker.example.org/images/" + DOC_KEY, //
+        "http://attacker.example.org/images/logo-" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/logo-" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/status/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/" + DOC_KEY + "/", //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/" + DOC_KEY + "/other", //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/" + DOC_KEY + "%2Fother", //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/" + DOC_KEY + ";x=1", //
+        "http://exo.example.org/rest/onlyoffice/editor/download/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/mary/" + DOC_KEY, //
+        "http://exo.example.org/rest/other/editor/content/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/viewer/content/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/Content/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/" + DOC_KEY.toUpperCase(), //
+        "http://exo.example.org/rest?path=/onlyoffice/editor/content/john/" + DOC_KEY, //
+        "http://exo.example.org/rest#/onlyoffice/editor/content/john/" + DOC_KEY, //
+        "/rest/onlyoffice/editor/content/john/" + DOC_KEY, //
+        "onlyoffice/editor/content/john/" + DOC_KEY, //
+        "mailto:onlyoffice/editor/content/john/" + DOC_KEY, //
+        "http://exo.example.org/rest/onlyoffice/editor/content/john/ " + DOC_KEY, //
+        DOC_KEY, //
+        "" };
+    for (String url : urls) {
+      assertFalse(tokens.validateDownload(downloadTokenFor(url), "john", DOC_KEY), url);
+    }
+  }
+
+  /**
+   * Only the path of the signed URL is compared: the contexts before the
+   * endpoint's segments, the host and the query differ between the URLs the
+   * addon hands out and the ones a reverse proxy or an internal address make
+   * of them.
+   */
+  @Test
+  public void testADownloadTokenForTheContentUrlIsAcceptedWhateverItsHostAndContext() {
+    String path = "/onlyoffice/editor/content/john/" + DOC_KEY;
+    String[] urls = { "http://exo.example.org/rest" + path, //
+        "http://exo.example.org/portal/rest" + path, //
+        "https://exo.example.org:8443/portal/rest" + path, //
+        "http://10.0.0.12:8080/rest" + path, //
+        "http://exo-node-1.internal:8080/rest" + path, //
+        "https://documentserver.example.org/exo/rest" + path, //
+        "http://[::1]:8080/rest" + path, //
+        "http://exo.example.org" + path, //
+        "http://exo.example.org/rest" + path + "?token=abc", //
+        "http://exo.example.org/rest" + path + "?x=/onlyoffice/editor/content/mary/" + DOC_KEY, //
+        "http://exo.example.org/rest" + path + "#fragment" };
+    for (String url : urls) {
+      assertTrue(tokens.validateDownload(downloadTokenFor(url), "john", DOC_KEY), url);
+    }
+  }
+
+  /**
+   * A user name is compared as the endpoint receives it, percent-decoded, and
+   * the anonymous visitor's {@code null} is a user name like another.
+   */
+  @Test
+  public void testTheUserOfTheContentUrlIsComparedDecoded() {
+    String content = "http://exo.example.org/rest/onlyoffice/editor/content/";
+
+    assertTrue(tokens.validateDownload(downloadTokenFor(content + "null/" + DOC_KEY), "null", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor(content + "null/" + DOC_KEY), "john", DOC_KEY));
+    assertTrue(tokens.validateDownload(downloadTokenFor(content + "john.doe_1/" + DOC_KEY), "john.doe_1", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor(content + "john.doe_1/" + DOC_KEY), "john-doe_1", DOC_KEY));
+    // a name with letters outside ASCII, as the addon appends it, or as a client encodes it
+    assertTrue(tokens.validateDownload(downloadTokenFor(content + "jos\u00e9/" + DOC_KEY), "jos\u00e9", DOC_KEY));
+    assertTrue(tokens.validateDownload(downloadTokenFor(content + "jos%C3%A9/" + DOC_KEY), "jos\u00e9", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor(content + "jose/" + DOC_KEY), "jos\u00e9", DOC_KEY));
+    // an encoded slash stays inside its segment: it never makes another path of the endpoint's
+    assertFalse(tokens.validateDownload(downloadTokenFor(content + "mary%2Fjohn/" + DOC_KEY), "john", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor("http://exo.example.org/rest/onlyoffice/editor/content%2Fjohn/" + DOC_KEY),
+                                        "john",
+                                        DOC_KEY));
+  }
+
+  /**
+   * The content URL the addon builds carries the user as an encoded path
+   * segment, so a user name with a space or another reserved character reads
+   * back as the user the endpoint receives, and only as that user.
+   */
+  @Test
+  public void testTheBuiltContentUrlOfAUserNameWithReservedCharactersOpensItsUserOnly() {
+    for (String user : new String[] { "john doe", "john%20doe", "john/doe", "john?doe", "john#doe", "john+doe", "john;doe",
+        "john:doe@host", "jos\u00e9 d\u00fcr", "100%", "null", "john.doe_1-x" }) {
+      String url = Config.contentUrl("https://exo.example.org/portal/rest", user, DOC_KEY);
+      String token = downloadTokenFor(url);
+
+      assertTrue(tokens.validateDownload(token, user, DOC_KEY), url);
+      assertFalse(tokens.validateDownload(token, "john", DOC_KEY), url);
+      assertFalse(tokens.validateDownload(token, user + "x", DOC_KEY), url);
+      assertFalse(tokens.validateDownload(token, user, DOC_KEY + "0"), url);
+    }
+    assertEquals("https://exo.example.org/rest/onlyoffice/editor/content/john%20doe/" + DOC_KEY,
+                 Config.contentUrl("https://exo.example.org/rest", "john doe", DOC_KEY));
+    assertEquals("https://exo.example.org/rest/onlyoffice/editor/content/john.doe_1-x/" + DOC_KEY,
+                 Config.contentUrl("https://exo.example.org/rest", "john.doe_1-x", DOC_KEY));
+    assertEquals("https://exo.example.org/rest/onlyoffice/editor/content/null/" + DOC_KEY,
+                 Config.contentUrl("https://exo.example.org/rest", null, DOC_KEY));
+  }
+
+  /**
+   * Every content URL a {@link Config} carries is the one shape: the editor's
+   * own, and the copy of another user, are accepted for their user and key and
+   * for no other.
+   */
+  @Test
+  public void testTheContentUrlsOfAConfigAndItsUserCopyOpenTheirUserOnly() {
+    Config config = Config.editor("http://documentserver.example.org", "word", "collaboration", "/doc.docx", "doc-id")
+                          .generateUrls("https://exo.example.org/portal/rest")
+                          .key(DOC_KEY)
+                          .title("doc.docx")
+                          .fileType("docx")
+                          .userId("john doe")
+                          .userName("John")
+                          .lang("en")
+                          .mode("edit")
+                          .secret(SECRET)
+                          .build();
+    Config copy = config.forUser("mary smith", "Mary", "en", SECRET);
+
+    assertTrue(tokens.validateDownload(downloadTokenFor(config.getDocument().getUrl()), "john doe", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor(config.getDocument().getUrl()), "mary smith", DOC_KEY));
+    assertTrue(tokens.validateDownload(downloadTokenFor(copy.getDocument().getUrl()), "mary smith", DOC_KEY));
+    assertFalse(tokens.validateDownload(downloadTokenFor(copy.getDocument().getUrl()), "john doe", DOC_KEY));
+  }
+
+  /**
+   * A token the addon signs for a file it stages names the file's key, not a
+   * URL, and is accepted for that key whatever the user of the path.
+   */
+  @Test
+  public void testADownloadTokenNamingTheKeyIsAcceptedAsBefore() {
+    String token = documentServerToken(Map.of("key", DOC_KEY), "download");
+
+    assertTrue(tokens.validateDownload(token, "john", DOC_KEY));
+    assertTrue(tokens.validateDownload(token, "mary", DOC_KEY));
+    assertFalse(tokens.validateDownload(token, "john", "another-key"));
+    assertFalse(tokens.validateDownload(documentServerToken(Map.of("key", DOC_KEY), "callback"), "john", DOC_KEY));
+  }
+
+  /**
+   * The content check is the purpose and the key's: the token's own checks
+   * hold for a URL-named token as for a key-named one.
+   */
+  @Test
+  public void testADownloadTokenForTheContentUrlIsRefusedOnItsTokenChecks() {
+    Map<String, Object> payload = Map.of("url", CONTENT);
+    SecretKey other = Keys.hmacShaKeyFor("WRONG-SECRET-KEY-hwExSQoSe97tw8gyYNhqnM1biHb".getBytes(StandardCharsets.UTF_8));
+
+    assertTrue(tokens.validateDownload(documentServerToken(payload, "download"), "john", DOC_KEY));
+    assertFalse(tokens.validateDownload(documentServerToken(payload, "callback"), "john", DOC_KEY), "another purpose");
+    assertFalse(tokens.validateDownload(Jwts.builder().claim("payload", payload).expiration(inFiveMinutes()).signWith(KEY).compact(),
+                                        "john",
+                                        DOC_KEY),
+                "no purpose");
+    assertFalse(tokens.validateDownload(Jwts.builder().claim("payload", payload).claim("operation", "download").signWith(KEY).compact(),
+                                        "john",
+                                        DOC_KEY),
+                "no expiry");
+    assertFalse(tokens.validateDownload(Jwts.builder()
+                                            .claim("payload", payload)
+                                            .claim("operation", "download")
+                                            .expiration(new Date(System.currentTimeMillis() - 60_000))
+                                            .signWith(KEY)
+                                            .compact(),
+                                        "john",
+                                        DOC_KEY),
+                "expired");
+    assertFalse(tokens.validateDownload(Jwts.builder()
+                                            .claim("payload", payload)
+                                            .claim("operation", "download")
+                                            .expiration(inFiveMinutes())
+                                            .signWith(other)
+                                            .compact(),
+                                        "john",
+                                        DOC_KEY),
+                "another secret");
+    assertFalse(tokens.validateDownload(documentServerToken(Map.of("url", 12), "download"), "john", DOC_KEY), "a URL that is no string");
+    assertFalse(tokens.validateDownload(documentServerToken(Map.of(), "download"), "john", DOC_KEY), "no URL, no key");
+    assertFalse(tokens.validateDownload(null, "john", DOC_KEY), "no token");
+    for (String secret : new String[] { null, "" }) {
+      assertFalse(new DocumentServerTokens(secret).validateDownload(documentServerToken(payload, "download"), "john", DOC_KEY),
+                  "no usable secret");
+    }
+  }
+
+  /**
+   * The key-only check no longer takes a token that names the file by URL: no
+   * caller can pass a token for another user's path by not giving a user.
+   */
+  @Test
+  public void testTheKeyOnlyCheckRefusesATokenNamingTheFileByUrl() {
+    assertFalse(tokens.validate(downloadTokenFor(CONTENT), DOC_KEY, DocumentServerOperation.DOWNLOAD));
+    assertFalse(tokens.validate(downloadTokenFor("http://attacker.example.org/" + DOC_KEY), DOC_KEY, DocumentServerOperation.DOWNLOAD));
+  }
+
+  /**
    * A refused token is logged by its document key and the reason, never with
    * the token itself.
    */
@@ -461,6 +681,27 @@ public class DocumentServerTokensTest {
     assertFalse(everything.contains(forged), everything);
   }
 
+  /**
+   * A token refused for its URL is logged by its document key and the user,
+   * never with the URL, whose query may carry a token of its own.
+   */
+  @Test
+  public void testAUrlRefusedForItsPathIsNotLogged() {
+    Log log = mock(Log.class);
+    DocumentServerTokens logged = new DocumentServerTokens(SECRET, log);
+    String url = "http://attacker.example.org/secret-path-xyz/" + DOC_KEY + "?token=secret-query-xyz";
+
+    assertFalse(logged.validateDownload(downloadTokenFor(url), "john", DOC_KEY));
+
+    String everything = mockingDetails(log).getInvocations()
+                                           .stream()
+                                           .map(invocation -> invocation.getMethod().getName() + Arrays.deepToString(invocation.getArguments()))
+                                           .toList()
+                                           .toString();
+    assertTrue(everything.contains("debug") && everything.contains(DOC_KEY) && everything.contains("john"), everything);
+    assertFalse(everything.contains("secret-path-xyz") || everything.contains("secret-query-xyz"), everything);
+  }
+
   private static Map<String, Object> callbackPayload(String key) {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("key", key);
@@ -482,6 +723,13 @@ public class DocumentServerTokensTest {
                .expiration(inFiveMinutes())
                .signWith(KEY)
                .compact();
+  }
+
+  /**
+   * @return the token ONLYOFFICE Docs 10.0 signs to fetch that URL
+   */
+  private static String downloadTokenFor(String url) {
+    return DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(url, SECRET);
   }
 
   private static Date inFiveMinutes() {

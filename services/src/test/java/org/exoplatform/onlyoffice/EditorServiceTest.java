@@ -16,6 +16,7 @@ import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
+import org.exoplatform.onlyoffice.jpa.storage.cache.CachedEditorConfigStorage;
 import org.exoplatform.onlyoffice.test.AbstractResourceTest;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -49,6 +50,9 @@ public class EditorServiceTest extends AbstractResourceTest {
   /** The key. */
   protected String              key;
 
+  /** The id of the test document. */
+  protected String              documentId;
+
   /** The content payload. */
   protected Map<String, Object> contentPayload   = new HashMap<>();
 
@@ -75,6 +79,7 @@ public class EditorServiceTest extends AbstractResourceTest {
           RequestLifeCycle.begin(exoContainer);
           LOG.info("Life cycle of {} container started.", containerName);
           key = createTestDocument(USER, "abc.docx", "Testing Content");
+          documentId = testDocumentId;
           contentPayload.put("key", key);
           statusPayload.put("key", key);
           statusPayload.put("status", 1);
@@ -145,6 +150,98 @@ public class EditorServiceTest extends AbstractResourceTest {
   @Test
   public void testContentNoToken() throws Exception {
     ContainerResponse response = service("GET", RESOURCE_URL + "/content/" + USER + "/" + key, "", null, null);
+
+    assertNotNull(response);
+    assertEquals(401, response.getStatus());
+    assertEquals("{\"error\":\"The token is not valid\"}", response.getEntity());
+  }
+
+  /**
+   * The token the Document Server signed to fetch another user's content URL
+   * is refused at this user's content URL.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void testContentRefusesATokenSignedForAnotherUsersPath() throws Exception {
+    String token = DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT)
+                                        .downloadToken("http://127.0.0.1:8080/rest" + RESOURCE_URL + "/content/mary/" + key,
+                                                       SECRET_KEY);
+
+    assertContentRefused(token);
+  }
+
+  /**
+   * A token signed for a URL that merely ends with the document's key, a URL
+   * of another endpoint, or of no endpoint of the addon, is refused.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void testContentRefusesATokenSignedForAnotherPathEndingWithTheKey() throws Exception {
+    for (String url : new String[] { "http://attacker.example.org/images/" + key, //
+        "http://attacker.example.org/images/logo-" + key, //
+        "http://127.0.0.1:8080/rest" + RESOURCE_URL + "/status/" + USER + "/" + key, //
+        "http://127.0.0.1:8080/rest" + RESOURCE_URL + "/content/" + USER + "/logo-" + key, //
+        "http://127.0.0.1:8080/rest" + RESOURCE_URL + "/content/" + key }) {
+      assertContentRefused(DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(url, SECRET_KEY));
+    }
+  }
+
+  /**
+   * The token of this user's content URL opens it on whatever host and under
+   * whatever context the Document Server fetched it: the editor's URLs carry
+   * the portal container before the REST context, the Document Builder's do
+   * not, a reverse proxy or an internal address changes the host, and a query
+   * adds to the path nothing the check reads.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void testContentAcceptsTheTokenOfItsOwnPathOnAnyHostAndContext() throws Exception {
+    for (String url : new String[] { "http://127.0.0.1:8080/portal/rest" + RESOURCE_URL + "/content/" + USER + "/" + key, //
+        "https://exo.example.org/rest" + RESOURCE_URL + "/content/" + USER + "/" + key, //
+        "http://10.0.0.12:8080/rest" + RESOURCE_URL + "/content/" + USER + "/" + key + "?x=1" }) {
+      MultivaluedMap<String, String> headers = new MultivaluedMapImpl();
+      headers.putSingle("authorization",
+                        "Bearer " + DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(url, SECRET_KEY));
+      ContainerResponse response = service("GET", RESOURCE_URL + "/content/" + USER + "/" + key, "", headers, null);
+
+      assertNotNull(response);
+      assertEquals(url, 200, response.getStatus());
+    }
+  }
+
+  /**
+   * The content is served only for the document key the token was issued for:
+   * a request whose key segment is another key than the configuration's
+   * document key, with a token valid for that very path, gets no content.
+   *
+   * @throws Exception the exception
+   */
+  @Test
+  public void testContentIsServedOnlyForTheDocumentKey() throws Exception {
+    assertNotNull(documentId);
+    CachedEditorConfigStorage configs = ((OnlyofficeEditorServiceImpl) onlyofficeEditorService).cachedEditorConfigStorage;
+    configs.getConfigsByDocId(documentId);
+    assertNotNull(configs.getConfigsByKey(documentId));
+    assertNotNull(configs.getConfigsByKey(documentId).get(USER));
+    String url = "http://127.0.0.1:8080/rest" + RESOURCE_URL + "/content/" + USER + "/" + documentId;
+    MultivaluedMap<String, String> headers = new MultivaluedMapImpl();
+    headers.putSingle("authorization",
+                      "Bearer " + DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(url, SECRET_KEY));
+
+    ContainerResponse response = service("GET", RESOURCE_URL + "/content/" + USER + "/" + documentId, "", headers, null);
+
+    assertNotNull(response);
+    assertEquals(400, response.getStatus());
+    assertEquals("{\"error\":\"File key not found " + documentId + "\"}", response.getEntity());
+  }
+
+  private void assertContentRefused(String token) throws Exception {
+    MultivaluedMap<String, String> headers = new MultivaluedMapImpl();
+    headers.putSingle("authorization", "Bearer " + token);
+    ContainerResponse response = service("GET", RESOURCE_URL + "/content/" + USER + "/" + key, "", headers, null);
 
     assertNotNull(response);
     assertEquals(401, response.getStatus());
