@@ -1059,6 +1059,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
           }
           // work in user session
           Node node = nodeByUUID(config.getWorkspace(), config.getDocId());
+          if (isHiddenInTrash(node)) {
+            // a document in the trash fails as the node that does not exist does above
+            throw new ItemNotFoundException();
+          }
 
 //          if (viewMode) {
 //            viewerCache.remove(key);
@@ -1536,6 +1540,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   @Override
   public String initDocument(String workspace, String path) throws OnlyofficeEditorException, RepositoryException {
     Node node = node(workspace, path);
+    if (node != null && isHiddenInTrash(node)) {
+      // a document in the trash is answered as a path that does not exist, and is not written
+      throw new PathNotFoundException("Can't find path: " + path);
+    }
     return initDocument(node);
   }
 
@@ -1576,17 +1584,56 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
    */
   @Override
   public Node getDocumentById(String workspace, String uuid) throws RepositoryException, DocumentNotFoundException {
-    if (workspace == null) {
-      workspace = jcrService.getCurrentRepository().getConfiguration().getDefaultWorkspaceName();
+    Node node = findDocumentById(workspace, uuid);
+    if (isHiddenInTrash(node)) {
+      // a document in the trash is answered as one that does not exist
+      throw documentNotFound(workspaceOrDefault(workspace), uuid);
     }
+    return node;
+  }
+
+  /**
+   * Gets the document node by its id, whether it is in the trash or not.
+   *
+   * @param workspace the workspace, can be <code>null</code>, then a default
+   *          one will be used
+   * @param uuid the id of a document
+   * @return the document
+   * @throws DocumentNotFoundException when no document has this id
+   * @throws RepositoryException the repository exception
+   */
+  protected Node findDocumentById(String workspace, String uuid) throws RepositoryException, DocumentNotFoundException {
+    workspace = workspaceOrDefault(workspace);
     try {
       return nodeByUUID(workspace, uuid);
     } catch (ItemNotFoundException e) {
       if (LOG.isDebugEnabled()) {
         LOG.debug("The node is not found. Workspace: {}, UUID: {}", workspace, uuid);
       }
-      throw new DocumentNotFoundException("The document not found with uuid: " + uuid + ", and workspace: " + workspace);
+      throw documentNotFound(workspace, uuid);
     }
+  }
+
+  private String workspaceOrDefault(String workspace) throws RepositoryException {
+    return workspace == null ? jcrService.getCurrentRepository().getConfiguration().getDefaultWorkspaceName() : workspace;
+  }
+
+  private DocumentNotFoundException documentNotFound(String workspace, String uuid) {
+    return new DocumentNotFoundException("The document not found with uuid: " + uuid + ", and workspace: " + workspace);
+  }
+
+  /**
+   * Tells whether a node is in the trash, which only the platform
+   * administrators read until it is restored, and the current user is not one
+   * of them. A missing identity is not an administrator, and a node that cannot
+   * be tested is taken for one in the trash.
+   *
+   * @param node the node
+   * @return true when the node is in the trash, or cannot be tested, and the
+   *         current user is not a platform administrator
+   */
+  protected boolean isHiddenInTrash(Node node) {
+    return TrashedDocumentAccess.isHiddenInTrash(trashService, node, getCurrentIdentity());
   }
 
   /**
@@ -1776,7 +1823,12 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       workspace = jcrService.getCurrentRepository().getConfiguration().getDefaultWorkspaceName();
     }
     try {
-      return node(workspace, path);
+      Node node = node(workspace, path);
+      if (node != null && isHiddenInTrash(node)) {
+        // the finder follows a shortcut to its document, which may be in the trash: answered as nothing found
+        return null;
+      }
+      return node;
     } catch (ItemNotFoundException e) {
       if (LOG.isDebugEnabled()) {
         LOG.debug("The node is not found. Workspace: {}, path: {}", workspace, path);
@@ -2587,7 +2639,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       Node node = null;
       DocumentNotFoundException notFoundEx = null;
       try {
-        node = getDocumentById(workspace, config.getDocId());
+        node = findDocumentById(workspace, config.getDocId());
         if (trashService.isInTrash(node)) {
           notFoundEx = new DocumentNotFoundException("The document is in trash. docId: " + config.getDocId() + ", workspace: "
               + workspace);
