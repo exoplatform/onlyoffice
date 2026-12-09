@@ -194,11 +194,14 @@ public interface OnlyofficeEditorService {
 
   /**
    * Gets the document node by its path and optionally a repository workspace.
+   * A shortcut is followed to its document.
    *
    * @param workspace the workspace, can be <code>null</code>, then a default
    *          one will be used
    * @param path the path of a document
-   * @return the document or <code>null</code> if nothing found
+   * @return the document or <code>null</code> if nothing found, which is the
+   *         answer for a document in the trash unless the current user is a
+   *         platform administrator
    * @throws RepositoryException the repository exception
    * @throws BadParameterException the bad parameter exeption
    */

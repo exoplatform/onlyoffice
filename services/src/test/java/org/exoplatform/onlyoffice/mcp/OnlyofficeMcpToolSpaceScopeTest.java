@@ -53,6 +53,7 @@ import org.exoplatform.documents.service.DocumentFileService;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
 import org.exoplatform.onlyoffice.mcp.OnlyofficeMcpTool.UserSession;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.services.cms.documents.TrashService;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
 import org.exoplatform.services.security.ConversationState;
@@ -131,6 +132,7 @@ public class OnlyofficeMcpToolSpaceScopeTest {
                                      mock(UploadService.class),
                                      mock(AttachmentService.class),
                                      mock(FileService.class),
+                                     mock(TrashService.class),
                                      resolvers));
     ConversationState.setCurrent(new ConversationState(new Identity(USER)));
     org.exoplatform.social.core.identity.model.Identity socialIdentity =

@@ -24,6 +24,7 @@ import javax.jcr.*;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.services.cms.documents.TrashService;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.config.RepositoryConfigurationException;
 import org.exoplatform.services.jcr.core.ManageableRepository;
@@ -73,9 +74,13 @@ public class OfficeDocumentsThumbnailPlugin extends ImageThumbnailPlugin {
     RepositoryService repositoryService = CommonsUtils.getService(RepositoryService.class);
     SessionProvider sessionProvider = null;
     try {
-      sessionProvider = getUserSessionProvider(repositoryService, userACL.getUserIdentity(userName));
+      Identity identity = userACL.getUserIdentity(userName);
+      sessionProvider = getUserSessionProvider(repositoryService, identity);
       Session session = sessionProvider.getSession("collaboration", repositoryService.getDefaultRepository());
       Node file = session.getNodeByUUID(fileId);
+      if (TrashedDocumentAccess.isHiddenInTrash(CommonsUtils.getService(TrashService.class), file, identity)) {
+        throw new ItemNotFoundException(fileId);
+      }
       OnlyofficeEditorService onlyofficeEditorService = CommonsUtils.getService(OnlyofficeEditorService.class);
       byte[] convertedContent;
       String fileName =  file.getProperty(EXO_TITLE).getString();
@@ -112,7 +117,9 @@ public class OfficeDocumentsThumbnailPlugin extends ImageThumbnailPlugin {
       }
       sessionProvider = getUserSessionProvider(repositoryService, identityAcl);
       Session session = sessionProvider.getSession("collaboration", repositoryService.getDefaultRepository());
-      return session.getNodeByUUID(fileId) != null;
+      Node file = session.getNodeByUUID(fileId);
+      return file != null
+          && !TrashedDocumentAccess.isHiddenInTrash(CommonsUtils.getService(TrashService.class), file, identityAcl);
     } catch (AccessDeniedException | ItemNotFoundException e) {
       return false;
     } catch (Exception e) {

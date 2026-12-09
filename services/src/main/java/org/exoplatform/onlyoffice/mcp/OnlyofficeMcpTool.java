@@ -62,10 +62,12 @@ import org.exoplatform.documents.service.DocumentFileService;
 import org.exoplatform.onlyoffice.EditorLinkNotFoundException;
 import org.exoplatform.onlyoffice.OfficeDocumentsThumbnailPlugin;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
+import org.exoplatform.onlyoffice.TrashedDocumentAccess;
 import org.exoplatform.onlyoffice.mcp.model.OfficeDocumentModel;
 import org.exoplatform.onlyoffice.mcp.model.OfficeEditorLinkModel;
 import org.exoplatform.onlyoffice.mcp.model.SpreadsheetCellsModel;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.services.cms.documents.TrashService;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.core.ManageableRepository;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
@@ -183,6 +185,8 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
 
   private final FileService             fileService;
 
+  private final TrashService            trashService;
+
   /** The contributed resolvers that tell the space of an object, looked up at call time. */
   private final ObjectProvider<SpaceScopeResolver> spaceScopeResolvers;
 
@@ -195,6 +199,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
    * @param uploadService the upload service
    * @param attachmentService the attachment service
    * @param fileService the file service
+   * @param trashService tells the documents that are in the trash
    * @param spaceScopeResolvers the resolvers contributed to the MCP server, among which the
    *          {@value #DOCUMENT_RESOLVER} one tells the space of an image node
    */
@@ -206,6 +211,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
                            UploadService uploadService,
                            AttachmentService attachmentService,
                            FileService fileService,
+                           TrashService trashService,
                            ObjectProvider<SpaceScopeResolver> spaceScopeResolvers) {
     this.onlyofficeEditorService = onlyofficeEditorService;
     this.documentFileService = documentFileService;
@@ -215,6 +221,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     this.uploadService = uploadService;
     this.attachmentService = attachmentService;
     this.fileService = fileService;
+    this.trashService = trashService;
     this.spaceScopeResolvers = spaceScopeResolvers;
   }
 
@@ -1413,7 +1420,12 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
 
   private Node resolveNode(Session session, String documentId) throws IllegalAccessException, ObjectNotFoundException {
     try {
-      return session.getNodeByUUID(documentId);
+      Node node = session.getNodeByUUID(documentId);
+      // a document in the trash is read by the platform administrators only: it is answered as a missing one
+      if (TrashedDocumentAccess.isHiddenInTrash(trashService, node, userAcl.getUserIdentity(getCurrentUserName()))) {
+        throw new ItemNotFoundException(documentId);
+      }
+      return node;
     } catch (ItemNotFoundException e) {
       throw new ObjectNotFoundException("No document found with id %s. Verify the id (it must be a JCR uuid)."
           .formatted(documentId));
