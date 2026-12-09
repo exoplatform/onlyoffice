@@ -62,7 +62,6 @@ import org.exoplatform.onlyoffice.OnlyofficeEditorException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
 import org.exoplatform.onlyoffice.Userdata;
 import org.exoplatform.onlyoffice.Version;
-import org.exoplatform.onlyoffice.constant.DocumentServerOperation;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.rest.resource.ResourceContainer;
@@ -334,7 +333,7 @@ public class EditorService implements ResourceContainer {
           // signed token is carried as a query parameter for those fetches.
           token = uriInfo.getQueryParameters().getFirst("token");
         }
-        if (editors.validateToken(token, key, DocumentServerOperation.DOWNLOAD)) {
+        if (editors.validateDownloadToken(token, userId, key)) {
           try {
             if (userId != null && userId.length() > 0) {
               DocumentContent content = editors.getContent(userId, key);

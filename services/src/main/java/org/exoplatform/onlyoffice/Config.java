@@ -24,6 +24,8 @@ import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 
@@ -511,11 +513,7 @@ public class Config implements Externalizable {
      */
     public Config build() {
       if (platformRestUrl != null) {
-        this.url = new StringBuilder(platformRestUrl).append("/onlyoffice/editor/content/")
-                                                     .append(userId)
-                                                     .append("/")
-                                                     .append(key)
-                                                     .toString();
+        this.url = contentUrl(platformRestUrl, userId, key);
         this.callbackUrl = new StringBuilder(platformRestUrl).append("/onlyoffice/editor/status/")
                                                              .append(userId)
                                                              .append("/")
@@ -1145,7 +1143,26 @@ public class Config implements Externalizable {
    * @return the string
    */
   protected static String fileUrl(CharSequence baseUrl, String userId, String key) {
-    return new StringBuilder(baseUrl).append("/onlyoffice/editor/content/").append(userId).append("/").append(key).toString();
+    return contentUrl(baseUrl, userId, key);
+  }
+
+  /**
+   * The URL the Document Server fetches a document's content at, the one shape
+   * of every content URL the addon builds: the content endpoint's path, then
+   * the user as a percent-encoded path segment, then the key.
+   *
+   * @param baseUrl the REST URL of the platform, without a trailing slash
+   * @param userId the user the content is served to, {@code "null"} when it is
+   *          null
+   * @param key the document key
+   * @return the content URL
+   */
+  public static String contentUrl(CharSequence baseUrl, String userId, String key) {
+    return new StringBuilder(baseUrl).append("/onlyoffice/editor/content/")
+                                     .append(URLEncoder.encode(String.valueOf(userId), StandardCharsets.UTF_8).replace("+", "%20"))
+                                     .append("/")
+                                     .append(key)
+                                     .toString();
   }
 
   /**

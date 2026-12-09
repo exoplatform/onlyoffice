@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -334,6 +335,57 @@ public class DocumentServerRequestsTest {
     assertFalse(error.getMessage().contains("127.0.0.1"), error.getMessage());
     assertFalse(error.getMessage().contains("docbuilder"), error.getMessage());
     assertFalse(error.getMessage().contains("internal-host"), error.getMessage());
+  }
+
+  /**
+   * The script URL the Document Builder fetches, with the Authorization header
+   * the Document Server signs for it, is the content URL of the user the run
+   * is for, on the platform's base URL or on the URL of the node that holds the
+   * assets: the content endpoint accepts the token for that user and key only.
+   */
+  @Test
+  public void testTheScriptUrlIsTheContentUrlOfTheUserOfTheRun() throws Exception {
+    String platformUrl = System.getProperty("exo.base.url");
+    String nodeUrl = System.getProperty(OnlyofficeEditorServiceImpl.DOCBUILDER_NODE_URL_PROPERTY);
+    try {
+      for (String[] urls : new String[][] { { "https://platform.example.org/", null }, { "https://platform.example.org", "http://10.0.0.12:8080/" } }) {
+        System.setProperty("exo.base.url", urls[0]);
+        if (urls[1] == null) {
+          System.clearProperty(OnlyofficeEditorServiceImpl.DOCBUILDER_NODE_URL_PROPERTY);
+        } else {
+          System.setProperty(OnlyofficeEditorServiceImpl.DOCBUILDER_NODE_URL_PROPERTY, urls[1]);
+        }
+        OnlyofficeEditorServiceImpl service = service(SECRET);
+        doReturn(false).when(service).isCluster();
+        doReturn(OUTPUT).when(service).postDocBuilder(any(), any());
+
+        for (String userId : new String[] { "john", null }) {
+          service.runDocBuilderScript("builder.CreateFile(\"docx\");", Map.of(), "docx", "out.docx", userId);
+
+          ArgumentCaptor<String> scriptUrl = ArgumentCaptor.forClass(String.class);
+          verify(service, atLeastOnce()).postDocBuilder(scriptUrl.capture(), any());
+          String url = scriptUrl.getValue();
+          String scriptKey = url.substring(url.lastIndexOf('/') + 1);
+          String expectedUser = userId == null ? "null" : userId;
+          String fetch = DocumentServerFixture.load(DocumentServerFixture.DOWNLOAD_DOCUMENT).downloadToken(url, SECRET);
+          DocumentServerTokens tokens = new DocumentServerTokens(SECRET);
+          assertTrue(tokens.validateDownload(fetch, expectedUser, scriptKey), url);
+          assertFalse(tokens.validateDownload(fetch, "mary", scriptKey), url);
+          assertFalse(tokens.validateDownload(fetch, expectedUser, "another-key"), url);
+        }
+      }
+    } finally {
+      restore("exo.base.url", platformUrl);
+      restore(OnlyofficeEditorServiceImpl.DOCBUILDER_NODE_URL_PROPERTY, nodeUrl);
+    }
+  }
+
+  private static void restore(String property, String value) {
+    if (value == null) {
+      System.clearProperty(property);
+    } else {
+      System.setProperty(property, value);
+    }
   }
 
   private Request single(String path) {
