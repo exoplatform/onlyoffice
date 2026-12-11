@@ -155,7 +155,8 @@ public class DocumentServerIT {
       token = query != null && query.startsWith("token=") ? query.substring("token=".length()) : null;
     }
     assetFetches.add(path + (authorization != null ? " [header]" : "") + (query != null ? " [query]" : ""));
-    if (!assetService.validateToken(token, key, DocumentServerOperation.DOWNLOAD)) {
+    String[] segments = path.split("/");
+    if (!assetService.validateDownloadToken(token, segments[segments.length - 2], key)) {
       refusedFetches.add(path + (authorization != null ? " (header token)" : " (query token)"));
       exchange.sendResponseHeaders(401, -1);
       exchange.close();
@@ -240,7 +241,8 @@ public class DocumentServerIT {
   private void serve(HttpExchange exchange, String key, byte[] data) throws IOException {
     String authorization = exchange.getRequestHeaders().getFirst("Authorization");
     String token = authorization == null ? null : authorization.replace("Bearer", "").trim();
-    if (!tokens.validate(token, key, DocumentServerOperation.DOWNLOAD)) {
+    String[] segments = exchange.getRequestURI().getPath().split("/");
+    if (!tokens.validateDownload(token, segments[segments.length - 2], key)) {
       refusedFetches.add(exchange.getRequestURI().getPath());
       exchange.sendResponseHeaders(401, -1);
       exchange.close();
