@@ -50,6 +50,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 
 import javax.jcr.AccessDeniedException;
@@ -63,9 +64,11 @@ import javax.jcr.ValueFactory;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
+import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.services.FileService;
 import org.exoplatform.documents.model.AbstractNode;
 import org.exoplatform.documents.model.FileNode;
@@ -77,12 +80,14 @@ import org.exoplatform.onlyoffice.mcp.OnlyofficeMcpTool.UserSession;
 import org.exoplatform.onlyoffice.mcp.model.OfficeDocumentModel;
 import org.exoplatform.onlyoffice.mcp.model.SpreadsheetCellsModel;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.services.cms.documents.TrashService;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.config.RepositoryEntry;
 import org.exoplatform.services.jcr.core.ManageableRepository;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.services.security.MembershipEntry;
 import org.exoplatform.social.attachment.AttachmentService;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.upload.UploadService;
@@ -134,6 +139,8 @@ public class OnlyofficeMcpToolTest {
 
   private FileService             fileService;
 
+  private TrashService            trashService;
+
   private OnlyofficeMcpTool       tool;
 
   private Session                 session;
@@ -148,6 +155,7 @@ public class OnlyofficeMcpToolTest {
     uploadService = mock(UploadService.class);
     attachmentService = mock(AttachmentService.class);
     fileService = mock(FileService.class);
+    trashService = mock(TrashService.class);
 
     tool = spy(new OnlyofficeMcpTool(editorService,
                                      documentFileService,
@@ -157,6 +165,7 @@ public class OnlyofficeMcpToolTest {
                                      uploadService,
                                      attachmentService,
                                      fileService,
+                                     trashService,
                                      mock(ObjectProvider.class)));
 
     ConversationState.setCurrent(new ConversationState(new Identity(USER)));
@@ -479,6 +488,170 @@ public class OnlyofficeMcpToolTest {
   }
 
   @Test
+  public void convertDocument_ofADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(node)).thenReturn(true);
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertTrue(e.getMessage(), e.getMessage().startsWith("No document found with id doc-1"));
+    verify(editorService, never()).convertNodeContent(any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void convertDocument_ofADocumentInTheTrash_isConvertedForAnAdministrator() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(node)).thenReturn(true);
+    when(userAcl.getUserIdentity(USER)).thenReturn(administrator());
+    stubParent(node, "src-folder");
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.convertNodeContent(node, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    OfficeDocumentModel result = notAnsweredAsMissing(() -> tool.convertDocument("doc-1", "odt", null));
+
+    assertEquals("odt-id", result.getId());
+  }
+
+  @Test
+  public void convertDocument_ofAVersionOfADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubVersionOf("version-1", "doc-1");
+    when(trashService.isInTrash(node)).thenReturn(true);
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.convertDocument("version-1", "odt", null));
+
+    assertTrue(e.getMessage(), e.getMessage().startsWith("No document found with id version-1"));
+    verify(editorService, never()).convertNodeContent(any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void convertDocument_ofAVersionOfADocumentInTheTrash_isConvertedForAnAdministrator() throws Exception {
+    Node node = stubExistingDocument("doc-1", "report.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    Node version = stubVersionOf("version-1", "doc-1");
+    when(trashService.isInTrash(node)).thenReturn(true);
+    when(userAcl.getUserIdentity(USER)).thenReturn(administrator());
+    stubParent(version, "src-folder");
+    stubStorage("src-folder", "report.odt", "odt-id");
+    when(editorService.convertNodeContent(version, "odt", "docx", USER)).thenReturn(new byte[] { 8 });
+
+    OfficeDocumentModel result = notAnsweredAsMissing(() -> tool.convertDocument("version-1", "odt", null));
+
+    assertEquals("odt-id", result.getId());
+  }
+
+  @Test
+  public void convertDocument_ofAVersionWhoseDocumentCannotBeFound_isAnsweredAsAMissingOneToAUser() throws Exception {
+    stubExistingDocument("doc-1", "report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    stubVersionOf("version-1", "doc-1");
+    when(session.getNodeByUUID("doc-1")).thenThrow(new javax.jcr.ItemNotFoundException("gone"));
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.convertDocument("version-1", "odt", null));
+
+    assertTrue(e.getMessage(), e.getMessage().startsWith("No document found with id version-1"));
+    verify(editorService, never()).convertNodeContent(any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void exportDocumentAsPdf_ofADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(node)).thenReturn(true);
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.exportDocumentAsPdf("doc-1", "target-folder"));
+
+    assertTrue(e.getMessage(), e.getMessage().startsWith("No document found with id doc-1"));
+    verify(editorService, never()).convertNodeContentToPdf(any(), anyString());
+  }
+
+  @Test
+  public void exportDocumentAsPdf_ofADocumentInTheTrash_isExportedForAnAdministrator() throws Exception {
+    Node node = stubExistingDocument("doc-1", "Quarter.docx",
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(node)).thenReturn(true);
+    when(userAcl.getUserIdentity(USER)).thenReturn(administrator());
+    when(editorService.convertNodeContentToPdf(node, USER)).thenReturn(new byte[] { 9 });
+    stubStorage("target-folder", "Quarter.pdf", "pdf-doc-id");
+
+    OfficeDocumentModel result = notAnsweredAsMissing(() -> tool.exportDocumentAsPdf("doc-1", "target-folder"));
+
+    assertEquals("pdf-doc-id", result.getId());
+  }
+
+  @Test
+  public void getSpreadsheetCells_ofASpreadsheetInTheTrash_isAnsweredAsAMissingOneToAUserBeforeReadingIt() throws Exception {
+    Node node = stubExistingDocument("xlsx-1", "budget.xlsx",
+                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    when(trashService.isInTrash(node)).thenReturn(true);
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.getSpreadsheetCells("xlsx-1", null, null));
+
+    assertTrue(e.getMessage(), e.getMessage().startsWith("No document found with id xlsx-1"));
+    verify(node, never()).getNode("jcr:content");
+  }
+
+  @Test
+  public void editDocument_modify_ofADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    documentInTheTrash("docx-1");
+
+    assertAnsweredAsMissing("docx-1", () -> tool.editDocument("docx-1", null, null, "[{\"type\":\"add_paragraph\",\"text\":\"Hi\"}]",
+                                                              null, null));
+    verify(editorService, never()).runDocBuilderScript(anyString(), any(), anyString(), anyString(), anyString());
+    verify(editorService, never()).saveNewVersion(any(Node.class), any(byte[].class), anyString());
+  }
+
+  @Test
+  public void generateDocument_ofATemplateInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    documentInTheTrash("tpl-1");
+
+    assertAnsweredAsMissing("tpl-1", () -> tool.generateDocument("tpl-1", "out-folder", "filled", "{\"{{client}}\":\"ACME\"}"));
+    verify(editorService, never()).runDocBuilderScript(anyString(), any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void getDocumentEditorLink_ofADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    documentInTheTrash("doc-1");
+
+    assertAnsweredAsMissing("doc-1", () -> tool.getDocumentEditorLink("doc-1"));
+  }
+
+  @Test
+  public void editDocument_setHtml_intoAFolderInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    Node folder = mock(Node.class);
+    when(session.getNodeByUUID("folder-1")).thenReturn(folder);
+    when(trashService.isInTrash(folder)).thenReturn(true);
+
+    assertAnsweredAsMissing("folder-1", () -> tool.editDocument(null, "folder-1", "page",
+                                                                "[{\"type\":\"set_html\",\"html\":\"<h1>Hi</h1>\"}]", null, null));
+    verify(folder, never()).addNode(anyString(), anyString());
+    verify(editorService, never()).convertNodeContent(any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void editDocument_addImage_ofADocumentInTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    documentInTheTrash("img-1");
+
+    assertAnsweredAsMissing("img-1", () -> tool.editDocument(null, "folder-1", "report",
+                                                             "[{\"type\":\"add_image\",\"document_id\":\"img-1\"}]", null, null));
+    verify(editorService, never()).runDocBuilderScript(anyString(), any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  public void convertDocument_ofADocumentThatCannotBeTestedForTheTrash_isAnsweredAsAMissingOneToAUser() throws Exception {
+    stubExistingDocument("doc-1", "report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(any(Node.class))).thenThrow(new javax.jcr.RepositoryException("engine detail"));
+
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, () -> tool.convertDocument("doc-1", "odt", null));
+
+    assertEquals("No document found with id doc-1. Verify the id (it must be a JCR uuid).", e.getMessage());
+    assertFalse(e.getMessage(), e.getMessage().contains("engine detail"));
+    verify(editorService, never()).convertNodeContent(any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
   public void convertDocument_nullConversion_throwsIllegalState() throws Exception {
     Node node = stubExistingDocument("doc-1", "report.docx",
                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
@@ -786,6 +959,32 @@ public class OnlyofficeMcpToolTest {
    * Stubs an existing document node resolvable by uuid, exposing a readable
    * jcr:content/jcr:data stream (for the MODIFY OpenFile path) and a title.
    */
+  /** The result of a call a platform administrator is entitled to: being answered as for a missing document is a failed assertion. */
+  private static <T> T notAnsweredAsMissing(Callable<T> call) throws Exception {
+    try {
+      return call.call();
+    } catch (ObjectNotFoundException e) {
+      throw new AssertionError("answered as for a missing document: " + e.getMessage(), e);
+    }
+  }
+
+  /** A document in the trash, found by its id. */
+  private Node documentInTheTrash(String id) throws Exception {
+    Node node = stubExistingDocument(id, "report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    when(trashService.isInTrash(node)).thenReturn(true);
+    return node;
+  }
+
+  /** The call is answered as for a document that does not exist, with no failure of the engine in the answer. */
+  private static void assertAnsweredAsMissing(String id, ThrowingRunnable call) {
+    ObjectNotFoundException e = assertThrows(ObjectNotFoundException.class, call);
+    assertEquals("No document found with id " + id + ". Verify the id (it must be a JCR uuid).", e.getMessage());
+  }
+
+  private static Identity administrator() {
+    return new Identity(USER, java.util.List.of(new MembershipEntry("/platform/administrators", "member")));
+  }
+
   private Node stubExistingDocument(String id, String title, String mimeType) throws Exception {
     Node node = mock(Node.class);
     when(session.getNodeByUUID(id)).thenReturn(node);
@@ -804,6 +1003,18 @@ public class OnlyofficeMcpToolTest {
     when(content.getProperty("jcr:mimeType")).thenReturn(mimeProp);
     when(mimeProp.getString()).thenReturn(mimeType);
     return node;
+  }
+
+  /** A version, found by its id, of the document the given id names. */
+  private Node stubVersionOf(String versionId, String documentId) throws Exception {
+    Node version = stubExistingDocument(versionId, "report.docx",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    Property frozenUuid = mock(Property.class);
+    when(frozenUuid.getString()).thenReturn(documentId);
+    when(version.isNodeType("nt:frozenNode")).thenReturn(true);
+    when(version.getProperty("jcr:frozenUuid")).thenReturn(frozenUuid);
+    when(version.getSession()).thenReturn(session);
+    return version;
   }
 
   private void stubParent(Node node, String parentUuid) throws Exception {
@@ -1371,6 +1582,7 @@ public class OnlyofficeMcpToolTest {
                                                          uploadService,
                                                          attachmentService,
                                                          fileService,
+                                                         trashService,
                                                          mock(ObjectProvider.class)));
     doReturn(new UserSession(mock(SessionProvider.class), session)).when(editor).openUserSession();
     return editor;
