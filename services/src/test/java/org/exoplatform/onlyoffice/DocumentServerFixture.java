@@ -30,9 +30,9 @@ import io.jsonwebtoken.security.Keys;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * A request ONLYOFFICE Docs 10.0 sent, captured on a real server and kept in
- * {@code src/test/resources/documentserver-10.0}: its token claims verbatim
- * and, for a callback, its body. A test re-signs the claims with its own
+ * A request ONLYOFFICE Docs 10.0 sent, or an answer it gave, captured on a real
+ * server and kept in {@code src/test/resources/documentserver-10.0}: a request's
+ * token claims verbatim and, for a callback, its body; an answer's body as sent. A test re-signs the claims with its own
  * secret and fresh times, since the captured token expired five minutes after
  * it was sent, and names its own document and user: the key of a callback and
  * the user in its {@code users}, {@code actions} and {@code userdata}, the URL
@@ -58,6 +58,9 @@ public final class DocumentServerFixture {
   /** The Document Builder's fetch of its script. */
   public static final String DOWNLOAD_BUILDER_SCRIPT = "download-builder-script.json";
 
+  /** The answer to a Document Builder request whose script URL the server cannot download. */
+  public static final String BUILDER_ERROR_DOWNLOAD  = "builder-error-download.json";
+
   private static final ObjectMapper MAPPER         = new ObjectMapper();
 
   private final Map<String, Object> claims;
@@ -81,6 +84,21 @@ public final class DocumentServerFixture {
       }
       Map<String, Object> fixture = MAPPER.readValue(in, Map.class);
       return new DocumentServerFixture((Map<String, Object>) fixture.get("claims"), (Map<String, Object>) fixture.get("body"));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * @param name the fixture file of an answer the Document Server gave
+   * @return the answer's body, as the server sent it
+   */
+  public static String answer(String name) {
+    try (InputStream in = DocumentServerFixture.class.getResourceAsStream("/documentserver-10.0/" + name)) {
+      if (in == null) {
+        throw new IllegalArgumentException("No Document Server fixture " + name);
+      }
+      return String.valueOf(MAPPER.readValue(in, Map.class).get("answer"));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

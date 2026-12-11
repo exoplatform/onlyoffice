@@ -32,7 +32,9 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
@@ -213,6 +215,127 @@ public class DocumentServerRequestsTest {
     }
   }
 
+  /**
+   * A Document Server that answers a Document Builder run with an HTTP error
+   * gives the caller one fixed text, with none of the transport failure's
+   * details.
+   * Mutants: the transport failure's message returned.
+   */
+  @Test
+  public void testAFailingDocumentBuilderAnswersAFixedText() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    answerDocumentBuilder(500, "stack at /opt/onlyoffice/documentserver on internal-host-10.9.9.9");
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+                                               () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+    assertFixedDocumentBuilderFailure(error);
+  }
+
+  /**
+   * An answer that is not JSON gives the caller the same fixed text, with
+   * nothing of what the Document Server said.
+   * Mutants: the parse failure's message returned.
+   */
+  @Test
+  public void testADocumentBuilderAnswerThatIsNotJsonAnswersAFixedText() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    answerDocumentBuilder(200, "not json from internal-host-10.9.9.9");
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+                                               () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+    assertFixedDocumentBuilderFailure(error);
+  }
+
+  /**
+   * An answer that names no output file gives the caller the same fixed text,
+   * with nothing of the response.
+   * Mutants: the raw response returned.
+   */
+  @Test
+  public void testADocumentBuilderAnswerWithoutAnOutputFileAnswersAFixedText() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    answerDocumentBuilder(200, "{\"detail\":\"internal-host-10.9.9.9\"}");
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+                                               () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+    assertFixedDocumentBuilderFailure(error);
+  }
+
+  /**
+   * A Document Server nothing listens at gives the caller the same fixed
+   * text.
+   * Mutants: the transport failure's message returned.
+   */
+  @Test
+  public void testADocumentServerNothingListensAtAnswersAFixedText() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    int closedPort;
+    try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      closedPort = socket.getLocalPort();
+    }
+    set(service, "docbuilderUrl", "http://127.0.0.1:" + closedPort + "/docbuilder");
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+                                               () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+    assertFixedDocumentBuilderFailure(error);
+  }
+
+  /**
+   * A reason the Document Server gives by an error code stays told to the
+   * caller: only the answers that hold the server's own words are replaced.
+   * The answer is the one ONLYOFFICE Docs 10.0.0.169 gave to a script URL it
+   * could not download, recorded in {@code documentserver-10.0}.
+   * Mutants: every failure of the run answered the fixed text.
+   */
+  @Test
+  public void testADocumentBuilderErrorCodeStaysTold() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    answerDocumentBuilder(200, DocumentServerFixture.answer(DocumentServerFixture.BUILDER_ERROR_DOWNLOAD));
+
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+                                               () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+    assertTrue(error.getMessage().startsWith("The Document Server rejected the Document Builder script: error while downloading"),
+               error.getMessage());
+  }
+
+  /**
+   * An answer whose error is not a number gives the caller the fixed text,
+   * with none of the value the Document Server sent.
+   * Mutants: the error value told as it is.
+   */
+  @Test
+  public void testADocumentBuilderErrorThatIsNotACodeAnswersAFixedText() throws Exception {
+    OnlyofficeEditorServiceImpl service = service(SECRET);
+    for (String error : List.of("\"stack at /opt/onlyoffice on internal-host-10.9.9.9\"",
+                                "null",
+                                "true",
+                                "{\"detail\":\"internal-host-10.9.9.9\"}")) {
+      answerDocumentBuilder(200, "{\"error\":" + error + "}");
+
+      IllegalStateException failure = assertThrows(IllegalStateException.class,
+                                                   () -> service.postDocBuilder(base + "/script", "result.docx"));
+
+      assertFixedDocumentBuilderFailure(failure);
+    }
+  }
+
+  private void answerDocumentBuilder(int status, String response) {
+    server.removeContext("/docbuilder");
+    server.createContext("/docbuilder", exchange -> answer(exchange, status, response));
+  }
+
+  private static void assertFixedDocumentBuilderFailure(IllegalStateException error) {
+    assertEquals("The document could not be processed by the document server.", error.getMessage());
+    assertFalse(error.getMessage().contains("127.0.0.1"), error.getMessage());
+    assertFalse(error.getMessage().contains("docbuilder"), error.getMessage());
+    assertFalse(error.getMessage().contains("internal-host"), error.getMessage());
+  }
+
   private Request single(String path) {
     assertEquals(1, requests.size(), requests.toString());
     assertEquals(path, requests.get(0).path());
@@ -225,11 +348,15 @@ public class DocumentServerRequestsTest {
   }
 
   private void answer(HttpExchange exchange, String response) throws IOException {
+    answer(exchange, 200, response);
+  }
+
+  private void answer(HttpExchange exchange, int status, String response) throws IOException {
     String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     requests.add(new Request(exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("Authorization"), body));
     byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
-    exchange.sendResponseHeaders(200, bytes.length);
+    exchange.sendResponseHeaders(status, bytes.length);
     exchange.getResponseBody().write(bytes);
     exchange.close();
   }
