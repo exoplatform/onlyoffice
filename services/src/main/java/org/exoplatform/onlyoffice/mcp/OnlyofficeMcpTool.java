@@ -55,6 +55,7 @@ import org.springframework.stereotype.Service;
 
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.services.FileService;
+import org.exoplatform.documents.exception.DocumentSharingRefusedException;
 import org.exoplatform.documents.model.AbstractNode;
 import org.exoplatform.documents.model.DocumentFolderFilter;
 import org.exoplatform.documents.model.FileNode;
@@ -68,6 +69,8 @@ import org.exoplatform.onlyoffice.mcp.model.OfficeEditorLinkModel;
 import org.exoplatform.onlyoffice.mcp.model.SpreadsheetCellsModel;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.cms.documents.TrashService;
+import org.exoplatform.services.cms.documents.security.DocumentKeptInsideRefusedException;
+import org.exoplatform.services.cms.documents.security.DocumentSpaceGuard;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.core.ManageableRepository;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
@@ -138,6 +141,20 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
 
   /** The first sheet of a spreadsheet the Document Builder creates. */
   private static final String      DEFAULT_SHEET_NAME = "Sheet1";
+
+  /** The action a refusal under "Keep documents inside the space" reports for convert_document. */
+  private static final String      CONVERT_ACTION     = "convert";
+
+  /** The action a refusal under "Keep documents inside the space" reports for export_document_as_pdf. */
+  private static final String      EXPORT_PDF_ACTION  = "exportPdf";
+
+  /** The action a refusal under "Keep documents inside the space" reports for generate_document. */
+  private static final String      GENERATE_ACTION    = "generate";
+
+  /** The action a refusal under "Keep documents inside the space" reports for an add_image operation. */
+  private static final String      ADD_IMAGE_ACTION   = "addImage";
+
+  private static final String      ADD_IMAGE_TYPE     = "add_image";
 
   private static final String      CONVERT_FAILED_MSG =
                                                       "The Document Server could not convert this file. "
@@ -379,6 +396,7 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
       } else {
         script.append("builder.CreateFile(\"").append(format).append("\");\n");
       }
+      checkImagesStayInTheirSpace(format, ops, userSession.session(), target, parentFolderId, attachmentObjectId);
 
       switch (format) {
         case "xlsx":
@@ -585,6 +603,9 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     UserSession userSession = openUserSession();
     try {
       Node template = resolveNode(userSession.session(), templateDocumentId);
+      if (StringUtils.isNotBlank(folderId)) {
+        checkCanCopyInto(templateDocumentId, folderId, GENERATE_ACTION);
+      }
       Map<String, byte[]> assets = new LinkedHashMap<>();
       assets.put("input", readNodeBytes(template, templateDocumentId));
 
@@ -648,6 +669,9 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     UserSession userSession = openUserSession();
     try {
       Node node = resolveNode(userSession.session(), documentId);
+      if (StringUtils.isNotBlank(folderId)) {
+        checkCanCopyInto(documentId, folderId, CONVERT_ACTION);
+      }
       String baseName = stripExtension(nodeTitleOrName(node));
       String originalType = extensionOf(nodeTitleOrName(node));
       byte[] converted = onlyofficeEditorService.convertNodeContent(node, target, originalType, getCurrentUserName());
@@ -680,6 +704,9 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     UserSession userSession = openUserSession();
     try {
       Node node = resolveNode(userSession.session(), documentId);
+      if (StringUtils.isNotBlank(parentFolderId)) {
+        checkCanCopyInto(documentId, parentFolderId, EXPORT_PDF_ACTION);
+      }
       String baseName = stripExtension(nodeTitleOrName(node));
       byte[] pdf;
       try {
@@ -1393,6 +1420,129 @@ public class OnlyofficeMcpTool implements McpToolPlugin {
     } catch (IOException e) {
       LOG.warn("The content of the document {} could not be read", documentId, e);
       throw new IllegalStateException(UNREADABLE_MSG.formatted(documentId));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // "Keep documents inside the space" (eXIP 7.3.0.51, US5)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * @return the space guard of the documents, which decides whether a
+   *         document may leave its space
+   */
+  protected DocumentSpaceGuard getDocumentSpaceGuard() {
+    return DocumentSpaceGuard.getInstance();
+  }
+
+  /**
+   * Refuses, under "Keep documents inside the space", to store a document made
+   * from a source document in a folder outside the source's space, as the
+   * Documents copy decides ({@link DocumentFileService#checkCanCopyInto}),
+   * before anything is written. The refusal is audited for the MCP channel and
+   * thrown with its message code, before any of this tool's catch blocks could
+   * turn it into another refusal.
+   *
+   * @param sourceId the source document's id
+   * @param folderId the folder the produced document is stored in
+   * @param action the action the refusal reports
+   */
+  private void checkCanCopyInto(String sourceId, String folderId, String action) throws IllegalAccessException,
+                                                                                     ObjectNotFoundException {
+    try {
+      documentFileService.checkCanCopyInto(sourceId, folderId, getCurrentUserIdentityId(), action);
+    } catch (DocumentSharingRefusedException e) {
+      e.audit(getCurrentUserName(), DocumentSharingRefusedException.MCP_CHANNEL);
+      throw e;
+    }
+  }
+
+  /**
+   * Refuses, under "Keep documents inside the space", an {@code add_image}
+   * operation whose image is a document of a space keeping its documents
+   * inside, when the document the image goes into lies outside that space:
+   * into a new file, as the Documents copy decides on the folder the file is
+   * stored in; into a new version of an edited document, as the space guard
+   * decides on that document itself, whose folder its editor may not read.
+   * An image is read as {@link #resolveImageBytes} reads it: by its document
+   * id only when the operation gives no url, and a node the caller cannot
+   * find or read, or one with no content of its own (a shortcut, a folder),
+   * gives the attached image when there is one, its own failure otherwise;
+   * that node's space is not decided, since nothing of it is read. A failure
+   * while its content is streamed is the one case the tool would still
+   * replace by the attached image after this check has decided. An image
+   * given by a url or attached is no document of a space, and a spreadsheet
+   * has no {@code add_image} operation.
+   *
+   * @param format the edited or created document's format
+   * @param ops the operations of the call
+   * @param session the caller's session
+   * @param target the edited document, null when a new file is created
+   * @param parentFolderId the folder a new file is stored in
+   * @param attachmentObjectId the tool-level attachment object id, if any
+   */
+  private void checkImagesStayInTheirSpace(String format,
+                                           JSONArray ops,
+                                           Session session,
+                                           Node target,
+                                           String parentFolderId,
+                                           String attachmentObjectId) throws IllegalAccessException,
+                                                                      ObjectNotFoundException {
+    if ("xlsx".equals(format)) {
+      return;
+    }
+    for (int i = 0; i < ops.length(); i++) {
+      JSONObject op = ops.getJSONObject(i);
+      String imageDocumentId = op.optString("document_id", op.optString("image_document_id", ""));
+      if (!ADD_IMAGE_TYPE.equals(op.optString("type", "")) || StringUtils.isNotBlank(op.optString("url", ""))
+          || StringUtils.isBlank(imageDocumentId)) {
+        continue;
+      }
+      boolean hasAttachment = StringUtils.isNotBlank(StringUtils.defaultIfBlank(op.optString("attachment_object_id", ""),
+                                                                                attachmentObjectId));
+      Node image;
+      try {
+        image = resolveNode(session, imageDocumentId);
+        // where readNodeBytes reads the image: a node with no content, a shortcut or a folder, is never read
+        image.getNode("jcr:content").getProperty("jcr:data");
+      } catch (RepositoryException e) {
+        if (!hasAttachment) {
+          throw unreadable(e, imageDocumentId);
+        }
+        continue;
+      } catch (IllegalAccessException | ObjectNotFoundException | RuntimeException e) {
+        if (!hasAttachment) {
+          throw e;
+        }
+        continue;
+      }
+      if (target == null) {
+        checkCanCopyInto(imageDocumentId, parentFolderId, ADD_IMAGE_ACTION);
+      } else {
+        checkCanLeaveSpace(image, target, imageDocumentId);
+      }
+    }
+  }
+
+  /**
+   * Refuses, under "Keep documents inside the space", an image of a space
+   * keeping its documents inside added to a document outside that space, as
+   * the space guard decides on the two documents. The refusal is audited for
+   * the MCP channel.
+   *
+   * @param image the image's document
+   * @param target the document the image is added to
+   * @param imageDocumentId the image's document id, named when the decision
+   *          cannot be read
+   */
+  private void checkCanLeaveSpace(Node image, Node target, String imageDocumentId) throws IllegalAccessException {
+    try {
+      getDocumentSpaceGuard().checkCanLeaveSpace(image, target, ADD_IMAGE_ACTION);
+    } catch (DocumentKeptInsideRefusedException e) {
+      e.audit(getCurrentUserName(), DocumentSharingRefusedException.MCP_CHANNEL);
+      throw e;
+    } catch (RepositoryException e) {
+      throw unreadable(e, imageDocumentId);
     }
   }
 

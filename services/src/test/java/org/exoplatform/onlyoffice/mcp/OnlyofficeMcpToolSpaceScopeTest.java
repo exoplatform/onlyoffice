@@ -54,6 +54,7 @@ import org.exoplatform.onlyoffice.OnlyofficeEditorService;
 import org.exoplatform.onlyoffice.mcp.OnlyofficeMcpTool.UserSession;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.services.cms.documents.TrashService;
+import org.exoplatform.services.cms.documents.security.DocumentSpaceGuard;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
 import org.exoplatform.services.security.ConversationState;
@@ -144,6 +145,8 @@ public class OnlyofficeMcpToolSpaceScopeTest {
     session = mock(Session.class);
     doReturn(new UserSession(mock(SessionProvider.class), session)).when(tool).openUserSession();
     doReturn("upload-1").when(tool).materializeUpload(any(byte[].class), anyString());
+    // "Keep documents inside the space" lets every image here go: it is pinned in OnlyofficeMcpToolKeptInsideTest
+    doReturn(mock(DocumentSpaceGuard.class)).when(tool).getDocumentSpaceGuard();
     when(editorService.runDocBuilderScript(anyString(), any(), anyString(), anyString(), eq(USER))).thenReturn(new byte[] { 1 });
     stubNode(DOC_ID, "doc.docx");
     stubNode(IMAGE_IN, "in.png");
