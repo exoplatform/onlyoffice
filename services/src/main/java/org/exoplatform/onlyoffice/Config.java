@@ -168,6 +168,8 @@ public class Config implements Externalizable {
 
     protected boolean      restrictedDownload;
 
+    protected boolean      keptInside;
+
     /**
      * Instantiates a new builder.
      *
@@ -521,6 +523,20 @@ public class Config implements Externalizable {
     }
 
     /**
+     * Sets whether the document lies in a space keeping its documents inside:
+     * it is then neither downloaded nor printed from the editor or the viewer
+     * (EXO-93225).
+     *
+     * @param keptInside true when the document's space keeps its documents
+     *          inside
+     * @return the builder
+     */
+    public Builder keptInside(boolean keptInside) {
+      this.keptInside = keptInside;
+      return this;
+    }
+
+    /**
      * Builds the.
      *
      * @return the config
@@ -536,16 +552,10 @@ public class Config implements Externalizable {
       }
 
       Document.Info info = new Document.Info(owner, uploaded, folder);
-      Document.Permissions permissions;
-      if (this.restrictedDownload) {
-        permissions = new Document.EditRestrictedPermissions();
-      } else if (this.mode != null && this.mode.equals("fillform")) {
-        permissions = new Document.FillFormPermissions();
-      } else if (this.allowEdition) {
-        permissions = new Document.EditPermissions();
-      } else {
-        permissions = new Document.NoPermissions();
-      }
+      Document.Permissions permissions = Document.Permissions.of(OnlyofficeEditorService.FILLFORM_MODE.equals(this.mode),
+                                                                 this.allowEdition,
+                                                                 this.restrictedDownload,
+                                                                 this.keptInside);
       Document document = new Document(key, fileType, title, url, info, permissions);
       Editor.User user = new Editor.User(userId, name);
       Editor editor = new Editor(callbackUrl, lang, mode, user);
@@ -568,13 +578,7 @@ public class Config implements Externalizable {
       config.sharedWithUser = this.sharedWithUser;
       SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
       if (signingKey != null) {
-        String jwtToken = Jwts.builder()
-                              .setSubject(JWT_SUBJECT)
-                              .claim(JWT_CLAIM_DOCUMENT, document)
-                              .claim(JWT_CLAIM_EDITOR_CONFIG, editor)
-                              .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
-                              .signWith(signingKey)
-                              .compact();
+        String jwtToken = sign(signingKey, document, editor, documentType);
         config.setToken(jwtToken);
       }
 
@@ -704,6 +708,35 @@ public class Config implements Externalizable {
 
       public boolean isFillForms() {
         return fillForms;
+      }
+
+      /**
+       * Decides the permissions a document is opened with, each time it is
+       * opened. A document neither edited nor filled is only read: no
+       * download, no print. In a space keeping its documents inside, it is
+       * neither downloaded nor printed, and is edited or filled as it would be
+       * otherwise. Else, while the administrator suspends the download, it is
+       * edited without being downloaded; otherwise it is filled, or edited,
+       * downloaded and printed.
+       *
+       * @param fillForms true when the document is opened to fill its forms
+       * @param edit true when the document may be edited
+       * @param restrictedDownload true while the administrator suspends the
+       *          download of documents
+       * @param keptInside true when the document's space keeps its documents
+       *          inside
+       * @return the permissions to open the document with
+       */
+      public static Permissions of(boolean fillForms, boolean edit, boolean restrictedDownload, boolean keptInside) {
+        if (!fillForms && !edit) {
+          return new NoPermissions();
+        } else if (keptInside) {
+          return fillForms ? new KeptInsideFillFormPermissions() : new KeptInsidePermissions();
+        } else if (restrictedDownload) {
+          return new EditRestrictedPermissions();
+        } else {
+          return fillForms ? new FillFormPermissions() : new EditPermissions();
+        }
       }
 
     }
@@ -1138,6 +1171,28 @@ public class Config implements Externalizable {
     }
 
     /**
+     * Gives this editor configuration as a browser may receive it: its user
+     * carries no link to the document's file that the Document Server gave
+     * for a save, which only the server's save paths read.
+     *
+     * @return this editor configuration when its user holds no such link, a
+     *         copy without it otherwise
+     */
+    protected Editor forBrowser() {
+      if (user == null || user.downloadLink == null) {
+        return this;
+      }
+      User browserUser = new User(user.id, user.name);
+      browserUser.lastModified = user.lastModified;
+      browserUser.lastSaved = user.lastSaved;
+      browserUser.linkSaved = user.linkSaved;
+      Editor browserEditor = new Editor(callbackUrl, lang, mode, browserUser);
+      browserEditor.canAccessDocumentLocation = canAccessDocumentLocation;
+      browserEditor.fromRecycleBin = fromRecycleBin;
+      return browserEditor;
+    }
+
+    /**
      * For user.
      *
      * @param id the id
@@ -1468,6 +1523,10 @@ public class Config implements Externalizable {
     Document.Permissions permissions;
     if (Document.EditRestrictedPermissions.class.getName().equals(permissionsType)) {
       permissions = new Document.EditRestrictedPermissions();
+    } else if (KeptInsidePermissions.class.getName().equals(permissionsType)) {
+      permissions = new KeptInsidePermissions();
+    } else if (KeptInsideFillFormPermissions.class.getName().equals(permissionsType)) {
+      permissions = new KeptInsideFillFormPermissions();
     } else if (Document.FillFormPermissions.class.getName().equals(permissionsType)) {
       permissions = new Document.FillFormPermissions();
     } else if (Document.NoPermissions.class.getName().equals(permissionsType)) {
@@ -1531,12 +1590,20 @@ public class Config implements Externalizable {
   }
 
   /**
-   * Sets the document.
+   * Gives the document of this configuration the permissions decided for an
+   * opening, and signs the token again over the changed document, so that the
+   * token and the configuration give the same permissions. With no usable
+   * secret, no token was signed and none is.
    *
-   * @param document the document
+   * @param permissions the permissions decided for the opening
+   * @param documentserverSecret the document server secret
    */
-  public void setDocument(Document document) {
-    this.document = document;
+  public void setPermissions(Document.Permissions permissions, String documentserverSecret) {
+    this.document = document.withPermissions(permissions);
+    SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
+    if (signingKey != null) {
+      this.token = sign(signingKey, document, editorConfig, documentType);
+    }
   }
 
   /**
@@ -1890,13 +1957,7 @@ public class Config implements Externalizable {
     config.sharedWithUser = sharedWithUser;
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
-      config.token = Jwts.builder()
-                         .setSubject(JWT_SUBJECT)
-                         .claim(JWT_CLAIM_DOCUMENT, hiddenDocument)
-                         .claim(JWT_CLAIM_EDITOR_CONFIG, editorConfig)
-                         .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
-                         .signWith(signingKey)
-                         .compact();
+      config.token = sign(signingKey, hiddenDocument, editorConfig, documentType);
     }
     return config;
   }
@@ -1923,9 +1984,9 @@ public class Config implements Externalizable {
    */
   public static Config forViewer(Config config, String remoteUser) {
     if (remoteUser == null) {
-      return config.forVisitor();
+      return config.forVisitor().forBrowser();
     }
-    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+    return (config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config).forBrowser();
   }
 
   /**
@@ -1937,7 +1998,61 @@ public class Config implements Externalizable {
    * @return {@link Config} the configuration to give to the editor page
    */
   public static Config forEditor(Config config) {
-    return config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config;
+    return (config.restrictsDocumentLocation() ? config.forReaderWithoutLocation() : config).forBrowser();
+  }
+
+  /**
+   * Gives this configuration as a browser may receive it: its editor's user
+   * carries no link to the document's file that the Document Server gave for
+   * a save (EXO-93225), every other field kept. The configuration itself keeps
+   * the link for the server's save paths.
+   *
+   * @return this configuration when its user holds no such link, a copy
+   *         without it otherwise
+   */
+  private Config forBrowser() {
+    Editor browserEditor = editorConfig == null ? null : editorConfig.forBrowser();
+    if (browserEditor == editorConfig) {
+      return this;
+    }
+    Config config = new Config(documentserverUrl,
+                               platformRestUrl,
+                               editorUrl,
+                               explorerUri,
+                               documentType,
+                               workspace,
+                               path,
+                               downloadUrl,
+                               editorPage,
+                               isActivity,
+                               docId,
+                               document,
+                               browserEditor);
+    config.token = token;
+    config.backTo = backTo;
+    config.sharedWithUser = sharedWithUser;
+    config.error = error;
+    config.open = open;
+    config.closing = closing;
+    config.openedTime = openedTime;
+    config.closedTime = closedTime;
+    config.databaseId = databaseId;
+    return config;
+  }
+
+  /**
+   * Signs the token the Document Server reads a configuration from, over the
+   * editor configuration as a browser may receive it: the token's payload is
+   * readable by whoever holds it.
+   */
+  private static String sign(SecretKey signingKey, Document document, Editor editor, String documentType) {
+    return Jwts.builder()
+               .setSubject(JWT_SUBJECT)
+               .claim(JWT_CLAIM_DOCUMENT, document)
+               .claim(JWT_CLAIM_EDITOR_CONFIG, editor == null ? null : editor.forBrowser())
+               .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
+               .signWith(signingKey)
+               .compact();
   }
 
   private Config copyWithout(String keptDownloadUrl, URI keptExplorerUri) {
@@ -1988,14 +2103,7 @@ public class Config implements Externalizable {
                                userEditor);
     SecretKey signingKey = DocumentServerTokens.signingKey(documentserverSecret);
     if (signingKey != null) {
-      String jwtToken = Jwts.builder()
-                            .setSubject(JWT_SUBJECT)
-                            .claim(JWT_CLAIM_DOCUMENT, userDocument)
-                            .claim(JWT_CLAIM_EDITOR_CONFIG, userEditor)
-                            .claim(JWT_CLAIM_DOCUMENT_TYPE, documentType)
-                            .signWith(signingKey)
-                            .compact();
-      config.setToken(jwtToken);
+      config.setToken(sign(signingKey, userDocument, userEditor, documentType));
     }
 
     return config;

@@ -64,6 +64,7 @@ import org.exoplatform.onlyoffice.OnlyofficeEditorException;
 import org.exoplatform.onlyoffice.OnlyofficeEditorService;
 import org.exoplatform.onlyoffice.Userdata;
 import org.exoplatform.onlyoffice.Version;
+import org.exoplatform.services.cms.documents.security.DocumentKeptInsideRefusedException;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.rest.resource.ResourceContainer;
@@ -86,6 +87,9 @@ public class EditorService implements ResourceContainer {
   protected static final Log LOG         = ExoLogger.getLogger(EditorService.class);
 
   private static final Pattern WORKSPACE_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
+  /** The channel a refusal of a download is logged with. */
+  private static final String  REST_CHANNEL      = "REST";
 
   private static final Pattern FILE_ID_PATTERN   = Pattern.compile("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
 
@@ -425,7 +429,10 @@ public class EditorService implements ResourceContainer {
    * document is read with the session of the caller, and is answered as not
    * found when the caller cannot read it. A visitor without an account reads
    * with the anonymous session, so it downloads only a document anyone may
-   * read, the one its viewer already shows.
+   * read, the one its viewer already shows. While the download is suspended,
+   * every download is answered 403. Otherwise a document of a space keeping
+   * its documents inside is downloaded by nobody: answered 403 with the code
+   * of the refusal, which is logged for the REST channel.
    *
    * @param workspace the workspace
    * @param fileId the file id
@@ -448,6 +455,9 @@ public class EditorService implements ResourceContainer {
     } catch (DocumentNotFoundException e) {
       LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
       return error(Status.NOT_FOUND, "Document not found");
+    } catch (DocumentKeptInsideRefusedException e) {
+      e.audit(currentUser(), REST_CHANNEL);
+      return error(Status.FORBIDDEN, e.getMessageCode());
     } catch (IllegalAccessException e) {
       LOG.debug("Document not downloaded for fileId: {}, workspace: {}", fileId, workspace, e);
       return error(Status.FORBIDDEN, "Download is not allowed");
@@ -463,6 +473,11 @@ public class EditorService implements ResourceContainer {
                    .entity("{\"error\":\"" + message + "\"}")
                    .cacheControl(noStore())
                    .build();
+  }
+
+  private static String currentUser() {
+    ConversationState state = ConversationState.getCurrent();
+    return state == null || state.getIdentity() == null ? null : state.getIdentity().getUserId();
   }
 
   private static CacheControl noStore() {
