@@ -493,6 +493,36 @@ public class OnlyofficeEditorKeptInsideTest {
     verify(version, never()).getNode("jcr:content");
   }
 
+  /**
+   * G1 while the administrator suspends downloads: a protected document is
+   * still refused with the code of its space, so that its refusal is logged;
+   * a readable document of a readable space gets the suspension's refusal; an
+   * unreadable space fails closed and an unreadable id is not found. No
+   * content is read.
+   */
+  @Test
+  public void aProtectedDocumentIsRefusedByItsSpaceWhileTheDownloadIsSuspended() throws Exception {
+    Property data = storedContent();
+    doReturn(true).when(service).isSuspendDownloadDocument();
+    DocumentKeptInsideRefusedException refusal = refusal();
+    doThrow(refusal).when(guard).checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
+
+    assertSame(refusal, assertThrows(DocumentKeptInsideRefusedException.class, () -> service.getDocumentContent(WORKSPACE, DOC_ID)));
+
+    doNothing().when(guard).checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
+    IllegalAccessException suspended = assertThrows(IllegalAccessException.class,
+                                                    () -> service.getDocumentContent(WORKSPACE, DOC_ID));
+
+    assertFalse(suspended instanceof DocumentKeptInsideRefusedException);
+
+    // an unreadable space fails closed, an id the caller cannot read is not found, as ever
+    doThrow(new RepositoryException("unreadable")).when(guard).checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
+    assertThrows(OnlyofficeEditorException.class, () -> service.getDocumentContent(WORKSPACE, DOC_ID));
+    doThrow(new DocumentNotFoundException("gone")).when(service).getDocumentById(WORKSPACE, "gone");
+    assertThrows(DocumentNotFoundException.class, () -> service.getDocumentContent(WORKSPACE, "gone"));
+    verify(data, never()).getStream();
+  }
+
   /** G1: without the setting, the download by id is served. */
   @Test
   public void theDownloadOfADocumentByItsIdIsServedWithoutTheSetting() throws Exception {

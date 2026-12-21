@@ -429,10 +429,10 @@ public class EditorService implements ResourceContainer {
    * document is read with the session of the caller, and is answered as not
    * found when the caller cannot read it. A visitor without an account reads
    * with the anonymous session, so it downloads only a document anyone may
-   * read, the one its viewer already shows. While the download is suspended,
-   * every download is answered 403. Otherwise a document of a space keeping
-   * its documents inside is downloaded by nobody: answered 403 with the code
-   * of the refusal, which is logged for the REST channel.
+   * read, the one its viewer already shows. A document of a space keeping its
+   * documents inside is downloaded by nobody: answered 403 with the code of
+   * the refusal, which is logged for the REST channel, also while the download
+   * is suspended; any other is answered 403 while the download is suspended.
    *
    * @param workspace the workspace
    * @param fileId the file id

@@ -995,7 +995,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
           String downloadUrl = Utils.getDownloadRestServiceLink(node);
           builder.downloadUrl(new StringBuilder(platformUrl).append(downloadUrl).toString());
         } catch (Exception e) {
-          LOG.warn("Cannot get download link for node " + docId, e.getMessage());
+          LOG.warn("Cannot get download link for node {}", docId, e);
         }
       }
     } else {
@@ -4273,9 +4273,6 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   public DocumentContent getDocumentContent(String workspace,
                                             String fileId) throws IllegalAccessException,
                                                            OnlyofficeEditorException {
-    if (isSuspendDownloadDocument()) {
-      throw new IllegalAccessException("The download of documents is suspended");
-    }
     try {
       Node node = getDocumentById(workspace, fileId);
       boolean frozenFile = node.isNodeType(NodetypeConstant.NT_FROZEN_NODE) && node.hasProperty("jcr:frozenPrimaryType")
@@ -4289,9 +4286,13 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // version of a document the caller cannot read is not found
       Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString()) : node;
       // Nobody downloads a document of a space keeping its documents inside,
-      // nor one of its versions, decided before its content is read
+      // nor one of its versions, decided before its content is read and
+      // before the suspension of downloads, so that its refusal is logged
       // (EXO-93225)
       getDocumentSpaceGuard().checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
+      if (isSuspendDownloadDocument()) {
+        throw new IllegalAccessException("The download of documents is suspended");
+      }
       Node content = node.getNode(NodetypeConstant.JCR_CONTENT);
       InputStream data = content.getProperty(NodetypeConstant.JCR_DATA).getStream();
       String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
