@@ -515,9 +515,10 @@ public class OnlyofficeEditorKeptInsideTest {
 
     assertFalse(suspended instanceof DocumentKeptInsideRefusedException);
 
-    // an unreadable space fails closed, an id the caller cannot read is not found, as ever
+    // a space whose path the guard cannot read fails closed (500), an id the caller cannot read is not found, as ever
     doThrow(new RepositoryException("unreadable")).when(guard).checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
-    assertThrows(OnlyofficeEditorException.class, () -> service.getDocumentContent(WORKSPACE, DOC_ID));
+    assertEquals(OnlyofficeEditorException.class,
+                 assertThrows(OnlyofficeEditorException.class, () -> service.getDocumentContent(WORKSPACE, DOC_ID)).getClass());
     doThrow(new DocumentNotFoundException("gone")).when(service).getDocumentById(WORKSPACE, "gone");
     assertThrows(DocumentNotFoundException.class, () -> service.getDocumentContent(WORKSPACE, "gone"));
     verify(data, never()).getStream();
