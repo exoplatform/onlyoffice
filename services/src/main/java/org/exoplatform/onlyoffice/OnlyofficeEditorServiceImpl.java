@@ -125,6 +125,7 @@ import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.cms.BasePath;
 import org.exoplatform.services.cms.documents.DocumentService;
 import org.exoplatform.services.cms.documents.TrashService;
+import org.exoplatform.services.cms.documents.security.DocumentSpaceGuard;
 import org.exoplatform.services.cms.drives.DriveData;
 import org.exoplatform.services.cms.drives.ManageDriveService;
 import org.exoplatform.services.cms.lock.LockService;
@@ -770,6 +771,10 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
     if (!canEditDocument(node)) {
       throw new OnlyofficeEditorException("Cannot edit document: " + nodePath(workspace, path));
     }
+    // Whether the document is downloaded and printed is decided at each
+    // opening, for a new config as for one already there (EXO-93225)
+    boolean suspended = isSuspendDownloadDocument();
+    boolean keptInside = isDocumentKeptInside(node);
     Config config = getEditor(userId, docId, true);
     if (config == null) {
       // we should care about concurrent calls here
@@ -784,6 +789,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
             // to retry the operation
             throw new ConflictException("Cannot obtain configuration for already existing editor");
           }
+          decideDownload(config, suspended, keptInside);
           // FYI mapping by unique file key should be done by the thread that
           // created this existing map
         } else {
@@ -801,9 +807,8 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
           builder.comment(nodeComment(node));
           builder.drive(getDrive(node));
           builder.mode(mode);
-          if (isSuspendDownloadDocument()) {
-            builder.setRestrictedDownload(true);
-          }
+          builder.setRestrictedDownload(suspended);
+          builder.keptInside(keptInside);
           builder.renameAllowed(canRenameDocument(node));
           builder.isActivity(ActivityTypeUtils.getActivityId(node) != null);
           try {
@@ -873,14 +878,7 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       config.getEditorPage().setLastModifier(getLastModifier(node));
       config.getEditorPage().setLastModified(getLastModified(node));
       config.getEditorConfig().setCanAccessDocumentLocation(canAccessDocumentLocation(node, userId));
-
-      boolean suspended = isSuspendDownloadDocument();
-      boolean currentlyRestricted = config.getDocument().getPermissions() instanceof Config.Document.EditRestrictedPermissions;
-      if (suspended && config.getDocument().getPermissions().isDownload() && !currentlyRestricted) {
-        config.setDocument(config.getDocument().withPermissions(new Config.Document.EditRestrictedPermissions()));
-      } else if (!suspended && currentlyRestricted) {
-        config.setDocument(config.getDocument().withPermissions(new Config.Document.EditPermissions()));
-      }
+      decideDownload(config, suspended, keptInside);
 
       cachedEditorConfigStorage.saveConfig(config.getDocument().getKey(), config,false);
       cachedEditorConfigStorage.saveConfig(config.getDocId(),config,false);
@@ -986,12 +984,19 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
                                                       .append("&mode=")
                                                       .append(OnlyofficeEditorService.VIEW_MODE)
                                                       .toString());
-  
-      try {
-        String downloadUrl = Utils.getDownloadRestServiceLink(node);
-        builder.downloadUrl(new StringBuilder(platformUrl).append(downloadUrl).toString());
-      } catch (Exception e) {
-        LOG.warn("Cannot get download link for node " + docId, e.getMessage());
+      // A document of a space keeping its documents inside is read, never
+      // downloaded nor printed (EXO-93225). One viewed from a Recycle Bin, or
+      // while the download is suspended, is already only read, whatever its
+      // space.
+      boolean keptInside = isDocumentKeptInside(node);
+      builder.keptInside(keptInside);
+      if (!keptInside) {
+        try {
+          String downloadUrl = Utils.getDownloadRestServiceLink(node);
+          builder.downloadUrl(new StringBuilder(platformUrl).append(downloadUrl).toString());
+        } catch (Exception e) {
+          LOG.warn("Cannot get download link for node {}", docId, e);
+        }
       }
     } else {
       builder.setAllowEdition(false);
@@ -4268,9 +4273,6 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
   public DocumentContent getDocumentContent(String workspace,
                                             String fileId) throws IllegalAccessException,
                                                            OnlyofficeEditorException {
-    if (isSuspendDownloadDocument()) {
-      throw new IllegalAccessException("The download of documents is suspended");
-    }
     try {
       Node node = getDocumentById(workspace, fileId);
       boolean frozenFile = node.isNodeType(NodetypeConstant.NT_FROZEN_NODE) && node.hasProperty("jcr:frozenPrimaryType")
@@ -4283,6 +4285,14 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
       // storage, which the caller's rights on the document do not govern, so a
       // version of a document the caller cannot read is not found
       Node document = frozenFile ? node.getSession().getNodeByUUID(node.getProperty(JCR_FROZEN_UUID).getString()) : node;
+      // Nobody downloads a document of a space keeping its documents inside,
+      // nor one of its versions, decided before its content is read and
+      // before the suspension of downloads, so that its refusal is logged
+      // (EXO-93225)
+      getDocumentSpaceGuard().checkCanDownload(node, DocumentSpaceGuard.DOWNLOAD_ACTION);
+      if (isSuspendDownloadDocument()) {
+        throw new IllegalAccessException("The download of documents is suspended");
+      }
       Node content = node.getNode(NodetypeConstant.JCR_CONTENT);
       InputStream data = content.getProperty(NodetypeConstant.JCR_DATA).getStream();
       String mimeType = content.hasProperty("jcr:mimeType") ? content.getProperty("jcr:mimeType").getString()
@@ -4331,6 +4341,54 @@ public class OnlyofficeEditorServiceImpl implements OnlyofficeEditorService, Sta
             Scope.APPLICATION.id("downloadDocumentStatus"),
             "exo:downloadDocumentStatus");
     return settingValue != null && !settingValue.getValue().toString().isEmpty() ? Boolean.valueOf(settingValue.getValue().toString()) : false;
+  }
+
+  /**
+   * Tells whether a document lies in a space keeping its documents inside,
+   * from the space's committed setting, as a refusal of its download decides
+   * it. A document whose space cannot be read is taken to lie in one: its
+   * opening is not refused, only its download and print.
+   *
+   * @param node the document opened, or one of its versions
+   * @return true when the document is neither downloaded nor printed
+   */
+  protected boolean isDocumentKeptInside(Node node) {
+    try {
+      return getDocumentSpaceGuard().getKeptInsideSpace(node, new HashMap<>()) != null;
+    } catch (RepositoryException | RuntimeException e) {
+      LOG.warn("The space of a document could not be read: its download and print are turned off", e);
+      return true;
+    }
+  }
+
+  /**
+   * Gives a config obtained for an opening the permissions decided for that
+   * opening, kept to its editing or form filling. Its stored copy is not their
+   * reference: a copy read back from the database, or made for a co-editor,
+   * carries no restriction of its own.
+   *
+   * @param config the config the user opens the document with
+   * @param suspended true while the administrator suspends the download
+   * @param keptInside true when the document's space keeps its documents
+   *          inside
+   */
+  protected void decideDownload(Config config, boolean suspended, boolean keptInside) {
+    Config.Document.Permissions current = config.getDocument().getPermissions();
+    Config.Document.Permissions decided = Config.Document.Permissions.of(current.isFillForms(),
+                                                                         current.isEdit(),
+                                                                         suspended,
+                                                                         keptInside);
+    if (decided.getClass() != current.getClass()) {
+      config.setPermissions(decided, documentserverSecret);
+    }
+  }
+
+  /**
+   * @return the guard deciding, under "Keep documents inside the space",
+   *         whether a document may be downloaded
+   */
+  protected DocumentSpaceGuard getDocumentSpaceGuard() {
+    return DocumentSpaceGuard.getInstance();
   }
 
   private String getCurrentPortalName() {

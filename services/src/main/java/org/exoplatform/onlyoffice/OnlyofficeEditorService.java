@@ -322,7 +322,12 @@ public interface OnlyofficeEditorService {
    * @param workspace the workspace
    * @param fileId the id of the document or of one of its versions
    * @return {@link DocumentContent} the content, with its type and its name
-   * @throws IllegalAccessException when the download is suspended by the
+   * @throws IllegalAccessException a
+   *           {@link org.exoplatform.services.cms.documents.security.DocumentKeptInsideRefusedException}
+   *           with the code {@code documents.space.keptInside.download} when
+   *           the document lies in a space keeping its documents inside,
+   *           decided before its content is read and before the suspension of
+   *           downloads; otherwise when the download is suspended by the
    *           administrator
    * @throws OnlyofficeEditorException when the content cannot be read, a
    *           {@link DocumentNotFoundException} when the document does not

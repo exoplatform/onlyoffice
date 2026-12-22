@@ -71,6 +71,7 @@ import org.exoplatform.onlyoffice.documents.OnlyofficeDocumentEditorPlugin;
 import org.exoplatform.onlyoffice.jcr.CMSNodeFinder;
 import org.exoplatform.onlyoffice.jpa.storage.cache.CachedEditorConfigStorage;
 import org.exoplatform.services.cms.documents.TrashService;
+import org.exoplatform.services.cms.documents.security.DocumentSpaceGuard;
 import org.exoplatform.services.cms.link.LinkManager;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.ext.app.SessionProviderService;
@@ -142,6 +143,8 @@ public class TrashedDocumentReadTest {
     set("docBuilderAssets", new ConcurrentHashMap<>());
     set("listeners", new ConcurrentLinkedQueue<>());
     doReturn(node).when(service).nodeByUUID(WORKSPACE, DOC_ID);
+    // no document of these tests lies in a space keeping its documents inside
+    doReturn(mock(DocumentSpaceGuard.class)).when(service).getDocumentSpaceGuard();
     created = mockConstruction(SessionProvider.class);
     ConversationState.setCurrent(new ConversationState(MEMBER));
   }
